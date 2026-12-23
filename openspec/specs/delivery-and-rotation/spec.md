@@ -1,7 +1,7 @@
 # delivery-and-rotation Specification
 
 ## Purpose
-TBD - created by archiving change harden-backup-reliability. Update Purpose after archive.
+Доставка копий в хранилище, их ротация, письма и коды возврата.
 
 ## Requirements
 

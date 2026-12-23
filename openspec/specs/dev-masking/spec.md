@@ -1,7 +1,7 @@
 # dev-masking Specification
 
 ## Purpose
-TBD - created by archiving change harden-backup-reliability. Update Purpose after archive.
+Обезличивание данных в копиях для разработки.
 
 ## Requirements
 

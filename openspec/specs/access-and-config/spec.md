@@ -1,7 +1,7 @@
 # access-and-config Specification
 
 ## Purpose
-TBD - created by archiving change harden-backup-reliability. Update Purpose after archive.
+Кто управляет пакетом, как хранятся настройки и ключи и как значения показываются в админке.
 
 ## Requirements
 

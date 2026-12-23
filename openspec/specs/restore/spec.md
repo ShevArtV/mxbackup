@@ -1,7 +1,7 @@
 # restore Specification
 
 ## Purpose
-TBD - created by archiving change harden-backup-reliability. Update Purpose after archive.
+Восстановление файлов и базы из архива без потери исходного состояния.
 
 ## Requirements
 

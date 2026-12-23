@@ -1,7 +1,7 @@
 # archive-integrity Specification
 
 ## Purpose
-TBD - created by archiving change harden-backup-reliability. Update Purpose after archive.
+Архив, получивший статус «успешно», содержит всё заявленное и читается целиком.
 
 ## Requirements
 

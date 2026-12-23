@@ -1,7 +1,7 @@
 # run-history Specification
 
 ## Purpose
-TBD - created by archiving change harden-backup-reliability. Update Purpose after archive.
+История запусков, прерванные прогоны и сообщения об ошибках.
 
 ## Requirements
 
