@@ -14,7 +14,7 @@ class mxBackupProfileGetListProcessor extends modProcessor
     {
         try {
             $rows = [];
-            foreach (mxBackupProfileStoreHelper::store($this->modx)->all() as $profile) {
+            foreach (mxBackupProfileStoreHelper::store($this->modx)->listing() as $profile) {
                 $rows[] = mxBackupProfileStoreHelper::row($profile);
             }
             $total = count($rows);

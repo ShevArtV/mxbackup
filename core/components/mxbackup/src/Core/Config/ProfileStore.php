@@ -79,6 +79,20 @@ final class ProfileStore
         return $profiles;
     }
 
+    /** Список для админки: непрочитанный профиль виден как выключенный, с причиной в описании. */
+    public function listing()
+    {
+        $profiles = [];
+        foreach (is_dir($this->directory) ? $this->names() : [] as $name) {
+            try {
+                $profiles[$name] = $this->loadFile($this->source($name), $name);
+            } catch (RuntimeException $e) {
+                $profiles[$name] = ['name' => $name, 'mode' => 'custom', 'active' => false, 'description' => $e->getMessage()];
+            }
+        }
+        return $profiles;
+    }
+
     /** @return string[] */
     private function names()
     {

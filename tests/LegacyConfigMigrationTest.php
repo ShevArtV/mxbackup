@@ -169,6 +169,18 @@ final class LegacyConfigMigrationTest extends TestCase
         self::assertContains($path, $private->paths());
     }
 
+    public function testBrokenProfileStaysVisibleInList()
+    {
+        $store = new ProfileStore($this->dir);
+        $store->save(['name' => 'prod', 'mode' => 'prod', 'active' => true]);
+        file_put_contents($this->dir . '/own.php', '<?php $x = 1; return ["mode" => $x];');
+        $list = $store->listing();
+        self::assertSame(['own', 'prod'], array_keys($list));
+        self::assertFalse($list['own']['active']);
+        self::assertStringContainsString('JSON', $list['own']['description']);
+        self::assertTrue($list['prod']['active']);
+    }
+
     public function testPathsAndFallbacksAreUnderstood()
     {
         $file = $this->root . '/shared.php';

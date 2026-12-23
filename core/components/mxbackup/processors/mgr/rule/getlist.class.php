@@ -16,7 +16,7 @@ class mxBackupRuleGetListProcessor extends modProcessor
         try {
             $profileFilter = trim((string) $this->getProperty('profile_id', ''));
             $rows = [];
-            foreach (mxBackupProfileStoreHelper::store($this->modx)->all() as $profileName => $profile) {
+            foreach (mxBackupProfileStoreHelper::store($this->modx)->listing() as $profileName => $profile) {
                 if ($profileFilter !== '' && $profileFilter !== $profileName) {
                     continue;
                 }
