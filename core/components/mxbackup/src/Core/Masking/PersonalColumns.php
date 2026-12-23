@@ -11,7 +11,8 @@ namespace MxBackup\Core\Masking;
  */
 final class PersonalColumns
 {
-    const EMAIL = '[a-z0-9._%+\-]+@(?!example\.)[a-z0-9\-]+(?:\.[a-z0-9\-]+)*\.[a-z]{2,}';
+    const EMAIL = '[a-z0-9._%+\-]+' . self::EMAIL_HOST;
+    const EMAIL_HOST = '@(?!example\.)[a-z0-9\-]+(?:\.[a-z0-9\-]+)*\.[a-z]{2,}';
     const PHONE = '(?:\+\d{1,3}[\s\-]?\(?\d{3}\)?|8[\s\-]?\(\d{3}\))[\s\-]?\d{3}[\s\-]?\d{2}[\s\-]?\d{2}';
 
     /** Опубликованное содержимое сайта: контакты магазина здесь не секрет. */
@@ -92,7 +93,7 @@ final class PersonalColumns
     {
         $value = trim((string) $value);
         foreach (['email' => self::EMAIL, 'phone' => self::PHONE] as $kind => $pattern) {
-            if (preg_match('~^' . $pattern . '(?:\s*[,;\s]\s*' . $pattern . ')*$~i', $value)) {
+            if (preg_match('~^' . $pattern . '(?:[,;\s]+' . $pattern . ')*+$~i', $value)) {
                 return $kind;
             }
         }
@@ -101,9 +102,10 @@ final class PersonalColumns
 
     public static function mentions($value)
     {
+        // Поиск идёт от «@»: разбор имени ящика на длинном сплошном тексте растёт квадратично.
         // Подставленные нами номера утечкой не считаем.
         $value = preg_replace('~\+7000\d{7}(?!\d)~', '', (string) $value);
-        return (bool) preg_match('~(?<![a-z0-9])' . self::EMAIL . '|(?<!\d)' . self::PHONE . '(?!\d)~i', (string) $value);
+        return preg_match('~[a-z0-9._%+\-]' . self::EMAIL_HOST . '|(?<!\d)' . self::PHONE . '(?!\d)~i', (string) $value) !== 0;
     }
 
     private static function hasContact(array $siblings)
