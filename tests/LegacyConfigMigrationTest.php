@@ -169,6 +169,29 @@ final class LegacyConfigMigrationTest extends TestCase
         self::assertContains($path, $private->paths());
     }
 
+    public function testPathsAndFallbacksAreUnderstood()
+    {
+        $file = $this->root . '/shared.php';
+        file_put_contents($file, <<<'PHP'
+<?php
+return [
+    'near' => dirname(__DIR__) . '/backups',
+    'up' => dirname(__FILE__, 2) . '/x',
+    'env' => getenv('MXB_TEST_ABSENT') ?: '/var/backups',
+    'null' => null ?? 'second',
+    'zero' => 0 ?? 'second',
+    'choice' => ('a' ? 'yes' : 'no') . '!',
+];
+PHP
+        );
+        $reader = new PhpArrayReader();
+        self::assertSame([
+            'near' => dirname($this->root) . '/backups', 'up' => dirname($this->root) . '/x', 'env' => '/var/backups',
+            'null' => 'second', 'zero' => 0, 'choice' => 'yes!',
+        ], $reader->read($file));
+        self::assertTrue($reader->usesEnvironment());
+    }
+
     /** @dataProvider unsupported */
     public function testOnlyLiteralsAreUnderstood($source)
     {

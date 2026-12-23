@@ -7,14 +7,15 @@ use RuntimeException;
 /**
  * Разбор прежних файлов настроек вида `<?php return [...];` без исполнения.
  *
- * Понимает литералы, вложенные массивы, склейку строк, __DIR__, константы путей
- * MODX и getenv('ИМЯ'). Любое другое выражение — ошибка.
+ * Понимает литералы, вложенные массивы, склейку строк, выбор значения (?:, ??, ? :),
+ * __DIR__, __FILE__, dirname(), константы путей MODX и getenv('ИМЯ').
+ * Любое другое выражение — ошибка.
  */
 final class PhpArrayReader
 {
     private $tokens = [];
     private $position = 0;
-    private $directory = '';
+    private $file = '';
     private $environment = false;
 
     public function read($path)
@@ -26,7 +27,7 @@ final class PhpArrayReader
         if (!function_exists('token_get_all')) {
             throw new RuntimeException('Для переноса настроек требуется ext-tokenizer.');
         }
-        $this->directory = dirname($path);
+        $this->file = $path;
         $this->position = 0;
         $this->environment = false;
         $this->tokens = [];
@@ -55,6 +56,33 @@ final class PhpArrayReader
     }
 
     private function expression()
+    {
+        $value = $this->fallback();
+        while ($this->accept('?')) {
+            if ($this->accept(':')) {
+                $next = $this->fallback();
+                $value = $value ?: $next;
+                continue;
+            }
+            $yes = $this->expression();
+            $this->expect(':');
+            $no = $this->fallback();
+            $value = $value ? $yes : $no;
+        }
+        return $value;
+    }
+
+    private function fallback()
+    {
+        $value = $this->joined();
+        if ($this->accept('??')) {
+            $next = $this->fallback();
+            return $value === null ? $next : $value;
+        }
+        return $value;
+    }
+
+    private function joined()
     {
         $value = $this->value();
         while ($this->accept('.')) {
@@ -87,7 +115,15 @@ final class PhpArrayReader
             return -$number;
         }
         if ($type === T_DIR) {
-            return $this->directory;
+            return dirname($this->file);
+        }
+        if ($type === T_FILE) {
+            return $this->file;
+        }
+        if ($text === '(') {
+            $value = $this->expression();
+            $this->expect(')');
+            return $value;
         }
         if ($text === '[') {
             return $this->items(']');
@@ -108,10 +144,25 @@ final class PhpArrayReader
             $this->environment = true;
             return is_string($name) ? (string) getenv($name) : '';
         }
+        if ($word === 'dirname') {
+            return $this->parentPath();
+        }
         if (preg_match('/^MODX_[A-Z_]+_PATH$/', $text) && defined($text)) {
             return (string) constant($text);
         }
         throw $this->unsupported();
+    }
+
+    private function parentPath()
+    {
+        $this->expect('(');
+        $path = $this->expression();
+        $levels = $this->accept(',') ? $this->value() : 1;
+        $this->expect(')');
+        if (!is_string($path) || !is_int($levels) || $levels < 1) {
+            throw $this->unsupported();
+        }
+        return dirname($path, $levels);
     }
 
     private function items($close)
