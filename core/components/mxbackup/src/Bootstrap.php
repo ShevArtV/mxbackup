@@ -54,7 +54,8 @@ final class Bootstrap
         unset($cli['config_path']);
 
         $store = $platform->profiles()->getStore();
-        $profiles = $platform->profiles()->all();
+        $selected = !empty($cli['profile']) ? $cli['profile'] : (!empty($file['profile']) ? $file['profile'] : $system['default_profile']);
+        $profiles = $store->runnable((string) $selected);
         $private = new PrivateFiles($store);
         $file = $private->complete($file, $configPath);
 

@@ -35,19 +35,10 @@ final class ProfileStore
         if (!is_dir($this->directory)) {
             return [];
         }
-        foreach (glob($this->directory . DIRECTORY_SEPARATOR . '*.php') ?: [] as $file) {
-            $this->assertMigrated(basename($file, '.php'));
-        }
 
         $profiles = [];
-        $files = glob($this->directory . DIRECTORY_SEPARATOR . '*.json') ?: [];
-        sort($files, SORT_STRING);
-        foreach ($files as $file) {
-            $name = basename($file, '.json');
-            if (!$this->isValidName($name)) {
-                continue;
-            }
-            $profile = $this->loadFile($file, $name);
+        foreach ($this->names() as $name) {
+            $profile = $this->loadFile($this->source($name), $name);
             if ($activeOnly && empty($profile['active'])) {
                 continue;
             }
@@ -61,9 +52,54 @@ final class ProfileStore
     public function find($name)
     {
         $name = $this->assertName($name);
-        $this->assertMigrated($name);
-        $file = $this->path($name);
-        return is_file($file) ? $this->loadFile($file, $name) : null;
+        $file = $this->source($name);
+        return $file !== null ? $this->loadFile($file, $name) : null;
+    }
+
+    /**
+     * Активные профили для запуска. Повреждённый файл одного профиля не должен
+     * останавливать копии по остальным, но и подменить его умолчаниями нельзя.
+     */
+    public function runnable($selected)
+    {
+        $profiles = [];
+        foreach (is_dir($this->directory) ? $this->names() : [] as $name) {
+            try {
+                $profile = $this->loadFile($this->source($name), $name);
+            } catch (RuntimeException $e) {
+                if ($name === $selected) {
+                    throw $e;
+                }
+                continue;
+            }
+            if ($profile['active']) {
+                $profiles[$name] = $profile;
+            }
+        }
+        return $profiles;
+    }
+
+    /** @return string[] */
+    private function names()
+    {
+        $names = [];
+        foreach (['json', 'php'] as $extension) {
+            foreach (glob($this->directory . DIRECTORY_SEPARATOR . '*.' . $extension) ?: [] as $file) {
+                $name = basename($file, '.' . $extension);
+                if ($this->isValidName($name)) {
+                    $names[$name] = $name;
+                }
+            }
+        }
+        ksort($names, SORT_STRING);
+        return array_map('strval', array_values($names));
+    }
+
+    /** Файл профиля; прежний .php — только пока рядом нет .json. */
+    private function source($name)
+    {
+        $legacy = $this->legacyPath($name);
+        return is_file($this->path($name)) ? $this->path($name) : (is_file($legacy) ? $legacy : null);
     }
 
     public function save(array $profile, $originalName = null)
@@ -93,7 +129,9 @@ final class ProfileStore
             : [];
 
         $this->write($profile);
+        $this->removeLegacy($name);
         if ($originalName !== $name) {
+            $this->removeLegacy($originalName);
             $this->secrets->remove($originalName);
             $oldPath = $this->path($originalName);
             if (is_file($oldPath) && !@unlink($oldPath)) {
@@ -111,8 +149,17 @@ final class ProfileStore
         if (is_file($file) && !@unlink($file)) {
             return false;
         }
+        $this->removeLegacy($name);
         $this->secrets->remove($name);
         return true;
+    }
+
+    private function removeLegacy($name)
+    {
+        $file = $this->legacyPath($name);
+        if (is_file($file) && !@unlink($file)) {
+            throw new RuntimeException('Не удалось удалить прежний файл профиля: ' . basename($file));
+        }
     }
 
     /** Запись профиля прежней версии как есть, со сверкой прочитанного. */
@@ -226,7 +273,10 @@ final class ProfileStore
 
     private function loadFile($file, $name)
     {
-        $profile = $this->secrets->fill(ConfigFile::read($file), $name);
+        $profile = $this->secrets->fill(
+            substr($file, -4) === '.php' ? (new PhpArrayReader())->read($file) : ConfigFile::read($file),
+            $name
+        );
         $profile['name'] = $name;
         $profile['description'] = isset($profile['description']) ? (string) $profile['description'] : '';
         $profile['mode'] = isset($profile['mode']) ? (string) $profile['mode'] : 'custom';
@@ -245,15 +295,9 @@ final class ProfileStore
         ConfigFile::write($this->path($profile['name']), $public, $like);
     }
 
-    /** Непереведённый профиль — ошибка: молча взять вместо него умолчания нельзя. */
-    private function assertMigrated($name)
+    private function legacyPath($name)
     {
-        if (!$this->isValidName($name)) {
-            return;
-        }
-        if (is_file($this->directory . DIRECTORY_SEPARATOR . $name . '.php') && !is_file($this->path($name))) {
-            throw new RuntimeException('Профиль ' . $name . ' остался в прежнем формате .php: переустановите пакет или перенесите профиль в ' . $name . '.json.');
-        }
+        return $this->directory . DIRECTORY_SEPARATOR . $name . '.php';
     }
 
     private function path($name)

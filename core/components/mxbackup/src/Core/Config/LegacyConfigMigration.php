@@ -36,7 +36,12 @@ final class LegacyConfigMigration
                 continue;
             }
             try {
-                $profile = (new PhpArrayReader())->read($file);
+                $reader = new PhpArrayReader();
+                $profile = $reader->read($file);
+                // Окружение установщика и cron разное: такой файл читается при каждом запуске.
+                if ($reader->usesEnvironment()) {
+                    continue;
+                }
                 $profile['name'] = $name;
                 // Профиль без признака активности прежде считался включённым.
                 $profile['active'] = !array_key_exists('active', $profile) || !empty($profile['active']);
@@ -59,7 +64,11 @@ final class LegacyConfigMigration
         }
         $target = substr($path, 0, -4) . '.json';
         try {
-            $config = (new PhpArrayReader())->read($path);
+            $reader = new PhpArrayReader();
+            $config = $reader->read($path);
+            if ($reader->usesEnvironment()) {
+                return null;
+            }
             $secrets = new SecretStore($this->directory);
             $profiles = isset($config['profiles']) && is_array($config['profiles']) ? $config['profiles'] : [];
             foreach ($profiles as $name => $profile) {

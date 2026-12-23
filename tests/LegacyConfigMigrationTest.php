@@ -91,6 +91,15 @@ final class LegacyConfigMigrationTest extends TestCase
                 self::assertStringContainsString('JSON', $e->getMessage());
             }
         }
+        $store = new ProfileStore($this->dir);
+        $store->save(['name' => 'good', 'active' => true]);
+        self::assertSame(['good'], array_keys($store->runnable('good')));
+        try {
+            $store->runnable('bad');
+            self::fail('bad');
+        } catch (RuntimeException $e) {
+            self::assertFileDoesNotExist($marker);
+        }
         self::assertFileDoesNotExist($marker);
 
         // Непереведённый профиль не подменяется умолчаниями.
@@ -100,15 +109,13 @@ final class LegacyConfigMigrationTest extends TestCase
 
     public function testSharedConfigMovesAndOldPathStillLeadsToIt()
     {
-        putenv('MXB_TEST_SECRET=from-env');
         $path = $this->root . '/mxbackup.php';
         file_put_contents($path, "<?php\n// настройки\nreturn array('storage_path' => __DIR__ . '/copies', 'retention' => ['days' => 0x10, 'count' => 5,],"
-            . " 'profiles' => ['s3' => ['remote' => ['s3' => ['secret_key' => getenv('MXB_TEST_SECRET')]]]]);\n");
+            . " 'profiles' => ['s3' => ['remote' => ['s3' => ['secret_key' => 'from-file']]]]);\n");
         $this->legacy('s3', $this->profile());
         $migration = new LegacyConfigMigration($this->dir);
         $migration->profiles();
         $target = $migration->configFile($path);
-        putenv('MXB_TEST_SECRET');
 
         self::assertSame([], $migration->getErrors());
         self::assertSame($this->root . '/mxbackup.json', $target);
@@ -116,13 +123,41 @@ final class LegacyConfigMigrationTest extends TestCase
         $config = (new ConfigLoader())->load($path);
         self::assertSame($this->root . '/copies', $config['storage_path']);
         self::assertSame(['days' => 16, 'count' => 5], $config['retention']);
-        self::assertStringNotContainsString('from-env', file_get_contents($target));
+        self::assertStringNotContainsString('from-file', file_get_contents($target));
 
         $private = new PrivateFiles(new ProfileStore($this->dir));
         $config = $private->complete($config, $target);
-        self::assertSame('from-env', $config['profiles']['s3']['remote']['s3']['secret_key']);
+        self::assertSame('from-file', $config['profiles']['s3']['remote']['s3']['secret_key']);
         self::assertSame('AKDEMO', $config['profiles']['s3']['remote']['s3']['access_key']);
         self::assertSame([$this->dir . '/.secrets'], $private->paths());
+    }
+
+    /** Прежний файл, не попавший под перенос, работает как раньше; окружение читается при запуске. */
+    public function testLegacyFilesKeepWorkingWithoutMigration()
+    {
+        $path = $this->root . '/cron.php';
+        file_put_contents($path, "<?php return ['profiles' => ['s3' => ['encryption' => ['password' => getenv('MXB_TEST_SECRET')]]]];");
+        file_put_contents($this->dir . '/s3.php', "<?php return ['remote' => ['s3' => ['secret_key' => getenv('MXB_TEST_SECRET')]]];");
+        $migration = new LegacyConfigMigration($this->dir);
+        self::assertSame([], $migration->profiles());
+        self::assertNull($migration->configFile($path));
+        self::assertSame([], $migration->getErrors());
+
+        putenv('MXB_TEST_SECRET=from-env');
+        $store = new ProfileStore($this->dir);
+        $profiles = $store->runnable('s3');
+        $config = (new ConfigLoader())->load($path);
+        $private = new PrivateFiles($store);
+        $private->complete($config, $path);
+        putenv('MXB_TEST_SECRET');
+        self::assertSame('from-env', $profiles['s3']['remote']['s3']['secret_key']);
+        self::assertSame('from-env', $config['profiles']['s3']['encryption']['password']);
+        self::assertContains($path, $private->paths());
+        self::assertContains($this->dir . '/s3.php', $private->paths());
+
+        $store->save($profiles['s3']);
+        self::assertFileDoesNotExist($this->dir . '/s3.php');
+        self::assertSame('from-env', $store->find('s3')['remote']['s3']['secret_key']);
     }
 
     public function testConfigWithSecretsInsideIsKeptOutOfArchive()

@@ -108,12 +108,12 @@ final class Application
     }
 
     /**
-     * Ноль — только полный успех: копия цела, полна и доставлена всюду, куда
-     * настроена доставка.
+     * Ноль — копия цела, полна и доставлена всюду, куда настроена доставка.
+     * Прочие предупреждения видны в отчёте, но цепочку заданий не обрывают.
      */
     private function exitCode(array $report)
     {
-        if ($report['status'] === 'success') {
+        if ($report['status'] === 'success' || ($report['status'] === 'warning' && !$report['shortfall'])) {
             return self::EXIT_OK;
         }
 
@@ -444,10 +444,10 @@ Options:
   --password-file=/absolute/path/password.txt
 
 Exit codes:
-  0  success: the archive is verified, complete and delivered
+  0  the archive is verified, complete and delivered (see "warnings" in the report)
   1  error: no backup was made or the restore failed
   2  wrong usage or confirmation is required
-  3  warning: the archive is readable but incomplete, not uploaded or not mailed
+  3  the archive is readable but incomplete, not uploaded or not mailed
 
 Password may also be provided via MXBACKUP_ARCHIVE_PASSWORD. It is never printed.
 

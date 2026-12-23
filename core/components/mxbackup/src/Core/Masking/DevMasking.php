@@ -45,7 +45,7 @@ final class DevMasking
         $report->set('masked_columns', $columns);
         $report->set('truncated_tables', $this->truncated);
         if (!$this->hasRules) {
-            $report->warning('Копия не обезличена: в профиле выключены встроенные правила и нет своих.');
+            $report->advice('Копия не обезличена: в профиле выключены встроенные правила и нет своих.');
         }
     }
 
@@ -60,7 +60,7 @@ final class DevMasking
             foreach ($suspects as $column => $rows) {
                 $list[] = $column . ' (' . $rows . ')';
             }
-            $report->warning('В копии остались значения, похожие на почту или телефон; добавьте правило'
+            $report->advice('В копии остались значения, похожие на почту или телефон; добавьте правило'
                 . ' маскирования или правило «не менять»: ' . implode(', ', $list));
         }
         if (!$this->hasRules) {

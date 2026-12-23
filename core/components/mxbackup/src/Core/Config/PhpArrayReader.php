@@ -15,6 +15,7 @@ final class PhpArrayReader
     private $tokens = [];
     private $position = 0;
     private $directory = '';
+    private $environment = false;
 
     public function read($path)
     {
@@ -27,6 +28,7 @@ final class PhpArrayReader
         }
         $this->directory = dirname($path);
         $this->position = 0;
+        $this->environment = false;
         $this->tokens = [];
         foreach (token_get_all($source) as $token) {
             if (!is_array($token)) {
@@ -44,6 +46,12 @@ final class PhpArrayReader
             throw $this->unsupported();
         }
         return $value;
+    }
+
+    /** Значения последнего файла зависят от окружения: сохранять их за него нельзя. */
+    public function usesEnvironment()
+    {
+        return $this->environment;
     }
 
     private function expression()
@@ -97,6 +105,7 @@ final class PhpArrayReader
             $this->expect('(');
             $name = $this->value();
             $this->expect(')');
+            $this->environment = true;
             return is_string($name) ? (string) getenv($name) : '';
         }
         if (preg_match('/^MODX_[A-Z_]+_PATH$/', $text) && defined($text)) {

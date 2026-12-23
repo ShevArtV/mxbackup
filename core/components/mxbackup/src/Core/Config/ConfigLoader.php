@@ -13,6 +13,10 @@ final class ConfigLoader
             return [];
         }
         $path = self::locate($path);
+        // Неперенесённый файл прежней версии читается как данные, без исполнения.
+        if (strtolower(substr($path, -4)) === '.php') {
+            return (new PhpArrayReader())->read($path);
+        }
         if (strtolower(substr($path, -5)) !== '.json') {
             throw new RuntimeException('Файл конфигурации должен быть в формате JSON (.json): ' . basename($path));
         }

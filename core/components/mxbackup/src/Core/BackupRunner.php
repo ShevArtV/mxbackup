@@ -108,7 +108,7 @@ class BackupRunner
 
             (new InterruptedRuns($this->platform->runs()))->closeLocked($storagePath, $this->platform->now());
             if (!empty($config['web_root']) && WebRoot::contains($config['web_root'], $storagePath)) {
-                $report->warning('Каталог хранения находится внутри корня веб-сервера: архивы могут быть доступны по прямой ссылке. Задайте каталог вне его.');
+                $report->advice('Каталог хранения находится внутри корня веб-сервера: архивы могут быть доступны по прямой ссылке. Задайте каталог вне его.');
             }
 
             $runId = $this->platform->runs()->start([
@@ -524,7 +524,7 @@ class BackupRunner
             $incomplete
         );
         foreach ($cleanup['errors'] as $error) {
-            $report->warning('Не удалось убрать старый архив из хранилища: ' . $error);
+            $report->advice('Не удалось убрать старый архив из хранилища: ' . $error);
         }
 
         $report->set('remote', [

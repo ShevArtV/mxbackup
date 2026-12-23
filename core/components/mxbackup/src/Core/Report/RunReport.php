@@ -11,6 +11,7 @@ final class RunReport
     private $errors = [];
     private $notices = [];
     private $stats = [];
+    private $shortfall = false;
     private $paths;
 
     public function __construct($startedAt)
@@ -29,7 +30,15 @@ final class RunReport
         return $this->paths ? $this->paths->apply((string) $message) : (string) $message;
     }
 
+    /** Копия неполна или не доставлена: от этого зависит код возврата CLI. */
     public function warning($message)
+    {
+        $this->warnings[] = (string)$message;
+        $this->shortfall = true;
+    }
+
+    /** Требует внимания, но сама копия полна и доставлена. */
+    public function advice($message)
     {
         $this->warnings[] = (string)$message;
     }
@@ -74,6 +83,7 @@ final class RunReport
             'startedon' => $this->startedAt,
             'completedon' => $this->completedAt,
             'warnings' => $this->warnings,
+            'shortfall' => $this->shortfall,
             'notices' => $this->notices,
             'errors' => $this->errors,
             'stats' => $this->stats,
