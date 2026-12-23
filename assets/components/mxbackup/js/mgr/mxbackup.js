@@ -52,7 +52,7 @@ MxBackup.actionsMixin = {
 MxBackup.withActions = function (methods) { return Ext.applyIf(methods, MxBackup.actionsMixin); };
 MxBackup.actionsColumn = function (grid, count) {
     return {
-        header: _('mxbackup_actions'), dataIndex: '', width: 20 + count * 34, sortable: false, fixed: true, menuDisabled: true,
+        header: _('mxbackup_actions'), dataIndex: '', width: 32 + count * 40, sortable: false, fixed: true, menuDisabled: true,
         renderer: function (value, meta, record) {
             var html = '';
             Ext.each(grid.getActions(record.data), function (action) {
