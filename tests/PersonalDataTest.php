@@ -2,6 +2,7 @@
 
 namespace MxBackup\Tests;
 
+use MxBackup\Core\Masking\PersonalColumns;
 use MxBackup\Core\Contract\DatabaseAdapterInterface;
 use MxBackup\Core\Masking\DevMasking;
 use MxBackup\Core\Masking\Masker;
@@ -134,5 +135,15 @@ final class PersonalDataTest extends TestCase
         } finally {
             unlink($path);
         }
+    }
+
+    public function testLongTextIsScannedInLinearTime()
+    {
+        $text = str_repeat('0c44-ff19-11f1-a4fa-66ad859db91a77a8', 6000);
+        $started = microtime(true);
+        self::assertFalse(PersonalColumns::mentions($text));
+        self::assertTrue(PersonalColumns::mentions($text . ' ivan@mail.test'));
+        self::assertLessThan(1.0, microtime(true) - $started);
+        self::assertSame('email', PersonalColumns::wholeValue(implode(', ', array_fill(0, 20000, 'ivan@mail.test'))));
     }
 }
