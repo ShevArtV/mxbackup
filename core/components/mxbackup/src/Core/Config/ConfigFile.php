@@ -3,6 +3,7 @@
 namespace MxBackup\Core\Config;
 
 use MxBackup\Core\Files\OutputFile;
+use MxBackup\Core\Storage\DirectoryGuard;
 use RuntimeException;
 
 /** Чтение и атомарная запись файлов настроек. Содержимое только разбирается, но не исполняется. */
@@ -64,6 +65,7 @@ final class ConfigFile
         if (!is_writable($directory)) {
             throw new RuntimeException('Каталог настроек недоступен для записи: ' . basename($directory));
         }
+        (new DirectoryGuard())->protect($directory);
     }
 
     private static function adoptOwner($path, $like)

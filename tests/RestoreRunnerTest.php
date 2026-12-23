@@ -66,7 +66,7 @@ final class RestoreRunnerTest extends TestCase
         // Триггер был в базе, а в архиве его нет: об этом сказано вслух.
         self::assertStringContainsString('on_add', implode(' ', $result->getReport()['warnings']));
         $safety = $result->getReport()['stats']['safety_backup'];
-        self::assertFileExists($safety);
+        self::assertFileExists($storage . '/' . $safety);
         self::assertStringContainsString('mxbackup-pre-restore-', basename($safety));
         self::assertSame('restore', $result->getReport()['stats']['operation']);
         self::assertStringNotContainsString('restore-runner-secret', json_encode($result->getReport()));

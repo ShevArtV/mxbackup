@@ -12,7 +12,7 @@ class mxBackupRunEstimateProcessor extends modProcessor
             $config=\MxBackup\Bootstrap::config($this->modx,['profile'=>(string)$this->getProperty('profile','prod')]);
             $estimate=(new \MxBackup\Core\BackupEstimator(\MxBackup\Bootstrap::platform($this->modx)))->estimate($config);
             return $this->success('', $estimate);
-        }catch(Throwable $e){return $this->failure($e->getMessage());}
+        }catch(Throwable $e){return $this->failure(\MxBackup\Bootstrap::withoutPaths($this->modx, $e->getMessage()));}
     }
 }
 return 'mxBackupRunEstimateProcessor';

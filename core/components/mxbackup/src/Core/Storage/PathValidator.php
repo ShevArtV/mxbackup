@@ -20,7 +20,7 @@ final class PathValidator
 
         $parent = realpath(dirname($storagePath));
         if ($parent === false || !is_dir($parent) || !is_writable($parent)) {
-            throw new RuntimeException('Родительский каталог хранения не существует или недоступен для записи: ' . dirname($storagePath));
+            throw new RuntimeException('Родительский каталог хранения не существует или недоступен для записи: ' . $storagePath);
         }
         $candidate = $parent . DIRECTORY_SEPARATOR . basename($storagePath);
         if ($candidate === $realSite) throw new RuntimeException('Нельзя сохранять архив прямо в корень сайта.');

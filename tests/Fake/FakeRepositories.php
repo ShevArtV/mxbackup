@@ -26,6 +26,16 @@ final class FakeRuns implements RunRepositoryInterface
     public function finish($id, array $data) { $this->records[$id] = array_merge($this->records[$id], $data); return true; }
     public function requestCancel($id = 0) { $this->cancelRequested = true; return true; }
     public function isCancellationRequested($id) { return $this->cancelRequested; }
+    public function unfinished()
+    {
+        $rows = [];
+        foreach ($this->records as $id => $record) {
+            if (isset($record['status']) && in_array($record['status'], ['running', 'cancelling'], true)) {
+                $rows[] = ['id' => $id] + $record + ['storage_path' => '', 'startedon' => 0];
+            }
+        }
+        return $rows;
+    }
 }
 
 final class FakeMailer implements MailerInterface

@@ -23,7 +23,7 @@ class mxBackupRuleUpdateProcessor extends modProcessor
             $rule = $store->updateRule($profileName, $ruleId, $rule);
             return $this->success('', $rule);
         } catch (Throwable $e) {
-            return $this->failure($e->getMessage());
+            return $this->failure(\MxBackup\Bootstrap::withoutPaths($this->modx, $e->getMessage()));
         }
     }
 }

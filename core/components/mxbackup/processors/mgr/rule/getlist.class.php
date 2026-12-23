@@ -41,7 +41,7 @@ class mxBackupRuleGetListProcessor extends modProcessor
             }
             return $this->outputArray($rows, $total);
         } catch (Throwable $e) {
-            return $this->failure($e->getMessage());
+            return $this->failure(\MxBackup\Bootstrap::withoutPaths($this->modx, $e->getMessage()));
         }
     }
 }

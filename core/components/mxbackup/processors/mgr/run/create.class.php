@@ -13,10 +13,10 @@ class mxBackupRunCreateProcessor extends modProcessor
             $config=\MxBackup\Bootstrap::config($this->modx,['profile'=>(string)$this->getProperty('profile','prod')]);
             $result=\MxBackup\Bootstrap::runner($this->modx)->run($config,(bool)$this->getProperty('dry_run',false));
             $report=$result->getReport();
-            $message=$result->getArchivePath()?('Архив: '.$result->getArchivePath()):'Dry-run завершён.';
-            return $this->success($message,['archive'=>$result->getArchivePath(),'report'=>$report]);
+            $message=$result->getArchivePath()?('Архив: '.basename($result->getArchivePath())):'Dry-run завершён.';
+            return $this->success($message,['archive'=>basename((string)$result->getArchivePath()),'report'=>$report]);
         }catch(\MxBackup\Core\Control\BackupCancelledException $e){return $this->success($e->getMessage(),['cancelled'=>true]);}
-        catch(Throwable $e){return $this->failure($e->getMessage());}
+        catch(Throwable $e){return $this->failure(\MxBackup\Bootstrap::withoutPaths($this->modx, $e->getMessage()));}
     }
 }
 return 'mxBackupRunCreateProcessor';

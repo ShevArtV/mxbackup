@@ -6,8 +6,7 @@ use MxBackup\Core\Config\ConfigValidator;
 use MxBackup\Core\Contract\PlatformInterface;
 use MxBackup\Core\Files\FileCollector;
 use MxBackup\Core\Files\FileRuleMatcher;
-use MxBackup\Core\Storage\LocalStorage;
-use MxBackup\Core\Storage\PathValidator;
+use MxBackup\Core\Storage\StoragePathResolver;
 use RuntimeException;
 
 final class BackupEstimator
@@ -30,14 +29,7 @@ final class BackupEstimator
         if (!$siteRoot) {
             throw new RuntimeException('Корень сайта не существует.');
         }
-        $storagePath = trim((string) (!empty($profile['storage_path']) ? $profile['storage_path'] : $config['storage_path']));
-        if ($storagePath === '') {
-            $storagePath = dirname($siteRoot) . DIRECTORY_SEPARATOR . 'backups';
-        }
-        $validator = new PathValidator();
-        $storagePath = $validator->validateCandidate($storagePath, $siteRoot, !empty($config['allow_web_storage']));
-        (new LocalStorage())->ensureDirectory($storagePath);
-        $storagePath = $validator->validate($storagePath, $siteRoot, !empty($config['allow_web_storage']));
+        $storagePath = (new StoragePathResolver())->resolve($config, $siteRoot);
 
         $excludes = $profile['files']['exclude'];
         if (strpos($storagePath . DIRECTORY_SEPARATOR, $siteRoot . DIRECTORY_SEPARATOR) === 0) {

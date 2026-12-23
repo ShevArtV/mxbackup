@@ -16,7 +16,11 @@ final class RunLock
         if (!$this->handle) {
             throw new RuntimeException('Не удалось открыть lock-файл.');
         }
-        if (!flock($this->handle, LOCK_EX | LOCK_NB)) {
+        // Проверка истории держит блокировку доли секунды — её пережидаем.
+        for ($attempt = 0; !($locked = flock($this->handle, LOCK_EX | LOCK_NB)) && $attempt < 5; $attempt++) {
+            usleep(100000);
+        }
+        if (!$locked) {
             $metadata = stream_get_contents($this->handle);
             throw new RuntimeException('Другой backup уже выполняется.' . ($metadata ? ' ' . trim($metadata) : ''));
         }
@@ -27,6 +31,27 @@ final class RunLock
             'ttl_minutes' => (int)$ttlMinutes,
         ], JSON_UNESCAPED_SLASHES));
         fflush($this->handle);
+    }
+
+    /**
+     * Свободен ли каталог. До release() новый прогон в нём не начнётся.
+     *
+     * @return bool|null null — проверить нельзя.
+     */
+    public function probe($storagePath)
+    {
+        $path = rtrim((string) $storagePath, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . '.mxbackup.lock';
+        $handle = is_file($path) ? @fopen($path, 'r') : false;
+        if (!$handle) {
+            return null;
+        }
+        if (!flock($handle, LOCK_SH | LOCK_NB)) {
+            fclose($handle);
+            return false;
+        }
+        $this->handle = $handle;
+
+        return true;
     }
 
     public function release()

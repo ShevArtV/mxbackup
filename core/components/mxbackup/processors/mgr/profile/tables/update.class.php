@@ -45,13 +45,13 @@ class mxBackupProfileTablesUpdateProcessor extends modProcessor
         try {
             $config = $editor->applyTableSelection($config, $available, $selected, $selectionMode);
         } catch (InvalidArgumentException $e) {
-            return $this->failure($e->getMessage());
+            return $this->failure(\MxBackup\Bootstrap::withoutPaths($this->modx, $e->getMessage()));
         }
         $config['editedon'] = time();
         try {
             $store->save($config, $profileName);
         } catch (Throwable $e) {
-            return $this->failure($e->getMessage());
+            return $this->failure(\MxBackup\Bootstrap::withoutPaths($this->modx, $e->getMessage()));
         }
         return $this->success($this->modx->lexicon('mxbackup_tables_saved'));
     }

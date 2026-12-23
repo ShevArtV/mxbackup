@@ -15,6 +15,14 @@ class mxBackupRunGetListProcessor extends modObjectGetListProcessor
         return mxBackupAccess::allowed($this->modx, 'mxbackup_view');
     }
 
+    public function initialize()
+    {
+        require_once $this->modx->getOption('mxbackup.core_path', null, MODX_CORE_PATH . 'components/mxbackup/') . 'autoload.php';
+        \MxBackup\Bootstrap::closeInterruptedRuns($this->modx);
+
+        return parent::initialize();
+    }
+
     public function prepareRow(xPDOObject $object)
     {
         $row = $object->toArray();
@@ -32,6 +40,10 @@ class mxBackupRunGetListProcessor extends modObjectGetListProcessor
         $row['duration'] = !empty($row['completedon']) && !empty($row['startedon'])
             ? max(0, (int) $row['completedon'] - (int) $row['startedon'])
             : null;
+        $row = \MxBackup\Bootstrap::withoutPaths($this->modx, $row);
+        $row['archive_path'] = $row['archive_name'];
+        unset($row['storage_path']);
+
         return $row;
     }
 }

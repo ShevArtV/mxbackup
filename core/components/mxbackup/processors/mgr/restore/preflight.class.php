@@ -22,7 +22,7 @@ class mxBackupRestorePreflightProcessor extends modProcessor
             );
             return $this->success('Preflight пройден.', $info);
         } catch (Throwable $e) {
-            return $this->failure($e->getMessage());
+            return $this->failure(\MxBackup\Bootstrap::withoutPaths($this->modx, $e->getMessage()));
         }
     }
 }

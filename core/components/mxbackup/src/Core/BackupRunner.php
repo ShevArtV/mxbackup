@@ -18,7 +18,9 @@ use MxBackup\Core\Files\FileRuleMatcher;
 use MxBackup\Core\Masking\DevMasking;
 use MxBackup\Core\Progress\NullProgress;
 use MxBackup\Core\Progress\ProgressInterface;
+use MxBackup\Core\Report\InterruptedRuns;
 use MxBackup\Core\Report\ManifestBuilder;
+use MxBackup\Core\Report\PathShortener;
 use MxBackup\Core\Report\RunReport;
 use MxBackup\Core\Storage\LocalStorage;
 use MxBackup\Core\Storage\Remote\RemoteStorageFactory;
@@ -26,7 +28,9 @@ use MxBackup\Core\Storage\ArchiveName;
 use MxBackup\Core\Storage\RemoteDelivery;
 use MxBackup\Core\Storage\RemoteRetentionPolicy;
 use MxBackup\Core\Storage\RetentionPolicy;
+use MxBackup\Core\Storage\DiskSpace;
 use MxBackup\Core\Storage\StoragePathResolver;
+use MxBackup\Core\Storage\WebRoot;
 use MxBackup\Core\Storage\RunLock;
 use RuntimeException;
 
@@ -65,6 +69,11 @@ class BackupRunner
         $temporary = null;
         $cancellation = null;
         $cancellationMarker = null;
+        $report->shorten(new PathShortener(
+            $this->platform->getSiteRoot(),
+            (new StoragePathResolver())->configured($config, rtrim($this->platform->getSiteRoot(), DIRECTORY_SEPARATOR)),
+            $this->platform->getCorePath()
+        ));
 
         try {
             $errors = (new ConfigValidator())->validate($config);
@@ -77,6 +86,7 @@ class BackupRunner
                 throw new RuntimeException('Корень сайта не существует.');
             }
             $storagePath = (new StoragePathResolver())->resolve($config, $siteRoot);
+            $report->shorten(new PathShortener($siteRoot, $storagePath, $this->platform->getCorePath()));
             $this->lock->acquire($storagePath, isset($config['lock_ttl_minutes']) ? $config['lock_ttl_minutes'] : 720);
 
             // Под блокировкой живых временных артефактов быть не может, значит
@@ -94,6 +104,11 @@ class BackupRunner
                     'profile' => $profileName,
                     'artifacts' => $orphans,
                 ]);
+            }
+
+            (new InterruptedRuns($this->platform->runs()))->closeLocked($storagePath, $this->platform->now());
+            if (!empty($config['web_root']) && WebRoot::contains($config['web_root'], $storagePath)) {
+                $report->warning('Каталог хранения находится внутри корня веб-сервера: архивы могут быть доступны по прямой ссылке. Задайте каталог вне его.');
             }
 
             $runId = $this->platform->runs()->start([
@@ -208,6 +223,8 @@ class BackupRunner
                 return new BackupResult(true, null, $report->toArray());
             }
 
+            $space = new DiskSpace();
+            $space->assertFits($storagePath, $files);
             $workspace = $this->storage->createWorkspace($storagePath);
             $sqlPath = $workspace . DIRECTORY_SEPARATOR . 'database.sql';
             $this->progress->stage('Дамп базы', count($tables));
@@ -241,7 +258,6 @@ class BackupRunner
                 'profile' => $profileName,
                 'mode' => $mode,
                 'created_at' => $started,
-                'site_root' => $siteRoot,
                 'payload_checksums' => ['database.sql' => $databaseReport['checksum']],
             ], $report);
             $manifestPath = $workspace . DIRECTORY_SEPARATOR . 'mxbackup-manifest.json';
@@ -251,6 +267,8 @@ class BackupRunner
             }
             OutputFile::put($manifestPath, $manifestJson);
             $cancellation->checkpoint(true);
+
+            $space->assertFits($storagePath, $files);
 
             $format = $profile['format'];
             $extension = $format === 'zip' ? 'zip' : 'tar.gz';
@@ -394,11 +412,11 @@ class BackupRunner
                     'status' => 'error',
                     'archive_path' => $archivePath,
                     'report_json' => $report->toArray(),
-                    'error' => $e->getMessage(),
+                    'error' => $report->shortened($e->getMessage()),
                     'completedon' => $this->platform->now(),
                 ]);
             }
-            $this->platform->log('error', $e->getMessage(), [
+            $this->platform->log('error', $report->shortened($e->getMessage()), [
                 'run_id' => $runId,
                 'profile' => $profileName,
                 'mode' => $mode,
@@ -489,7 +507,7 @@ class BackupRunner
             $this->platform->log('warning', 'Выгрузка архива в удалённое хранилище не удалась.', [
                 'run_id' => $runId,
                 'storage' => $storage->describe(),
-                'error' => $e->getMessage(),
+                'error' => $report->shortened($e->getMessage()),
             ]);
 
             return false;

@@ -27,7 +27,7 @@ class mxBackupRestoreCreateProcessor extends modProcessor
             );
             return $this->success('Восстановление завершено.', ['report' => $result->getReport()]);
         } catch (Throwable $e) {
-            return $this->failure($e->getMessage());
+            return $this->failure(\MxBackup\Bootstrap::withoutPaths($this->modx, $e->getMessage()));
         }
     }
 }

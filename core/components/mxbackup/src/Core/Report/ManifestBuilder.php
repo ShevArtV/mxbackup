@@ -14,7 +14,6 @@ final class ManifestBuilder
             'profile' => $context['profile'],
             'mode' => $context['mode'],
             'created_at' => gmdate('c', $context['created_at']),
-            'site_root' => $context['site_root'],
             'payload_checksums' => isset($context['payload_checksums']) ? $context['payload_checksums'] : [],
             'status' => 'payload_ready',
             'masking' => isset($context['masking']) ? $context['masking'] : 'not_applied',

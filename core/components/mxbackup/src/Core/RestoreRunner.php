@@ -8,6 +8,8 @@ use MxBackup\Core\Config\Defaults;
 use MxBackup\Core\Contract\PlatformInterface;
 use MxBackup\Core\Progress\NullProgress;
 use MxBackup\Core\Progress\ProgressInterface;
+use MxBackup\Core\Report\InterruptedRuns;
+use MxBackup\Core\Report\PathShortener;
 use MxBackup\Core\Report\RunReport;
 use MxBackup\Core\Restore\ArchiveReader;
 use MxBackup\Core\Database\SchemaObjects;
@@ -87,6 +89,7 @@ final class RestoreRunner
         try {
             $this->progress->plan($this->planStages($scope));
             $storagePath = (new StoragePathResolver())->resolve($safetyConfig, $siteRoot);
+            $report->shorten(new PathShortener($siteRoot, $storagePath, $this->platform->getCorePath()));
             $workspace = $this->storage->createWorkspace($storagePath);
             $this->progress->stage('Распаковка архива');
             $info = $this->reader->extract($archivePath, $workspace, $password, $this->progress);
@@ -120,7 +123,7 @@ final class RestoreRunner
             $report->set('source_archive', $info['archive_name']);
             $report->set('source_checksum', $info['archive_checksum']);
             $report->set('source_manifest', $info['manifest']);
-            $report->set('safety_backup', $safetyArchive);
+            $report->set('safety_backup', basename($safetyArchive));
             $report->set('encrypted_source', (bool)$info['encrypted']);
             foreach ($this->preflight($archivePath, $password, $expectedChecksum)['warnings'] as $warning) {
                 $report->warning($warning);
@@ -140,7 +143,7 @@ final class RestoreRunner
                 'scope' => $scope,
                 'archive' => $info['archive_name'],
                 'archive_checksum' => $info['archive_checksum'],
-                'safety_backup' => $safetyArchive,
+                'safety_backup' => basename($safetyArchive),
             ]);
 
             $importer = new DatabaseImporter($this->platform->database());
@@ -178,11 +181,13 @@ final class RestoreRunner
             }
             $this->rotateSafetyBackups($config, $storagePath, [$safetyArchive, $archivePath]);
             $report->complete($this->platform->now());
+            // В восстановленной базе остаётся незакрытой запись самой копии.
+            (new InterruptedRuns($this->platform->runs()))->closeLocked($storagePath, $this->platform->now());
             $this->saveHistory($info, $report->toArray(), $started);
             $this->platform->log('warning', 'Восстановление завершено.', [
                 'scope' => $scope,
                 'archive' => $info['archive_name'],
-                'safety_backup' => $safetyArchive,
+                'safety_backup' => basename($safetyArchive),
             ]);
             return new RestoreResult(true, $report->toArray());
         } catch (\Throwable $e) {
@@ -197,10 +202,10 @@ final class RestoreRunner
             }
             $report->error($e->getMessage());
             $report->complete($this->platform->now());
-            $this->platform->log('error', 'Ошибка восстановления: ' . $e->getMessage(), [
+            $this->platform->log('error', 'Ошибка восстановления: ' . $report->shortened($e->getMessage()), [
                 'scope' => $scope,
                 'archive' => basename((string)$archivePath),
-                'safety_backup' => $safetyArchive,
+                'safety_backup' => basename((string) $safetyArchive),
             ]);
             throw $e;
         } finally {

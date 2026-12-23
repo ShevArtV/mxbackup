@@ -11,10 +11,22 @@ final class RunReport
     private $errors = [];
     private $notices = [];
     private $stats = [];
+    private $paths;
 
     public function __construct($startedAt)
     {
         $this->startedAt = (int)$startedAt;
+    }
+
+    /** С этого места отчёт отдаёт пути относительно сайта и хранилища. */
+    public function shorten(PathShortener $paths)
+    {
+        $this->paths = $paths;
+    }
+
+    public function shortened($message)
+    {
+        return $this->paths ? $this->paths->apply((string) $message) : (string) $message;
     }
 
     public function warning($message)
@@ -57,7 +69,7 @@ final class RunReport
 
     public function toArray()
     {
-        return [
+        $report = [
             'status' => $this->status,
             'startedon' => $this->startedAt,
             'completedon' => $this->completedAt,
@@ -66,5 +78,7 @@ final class RunReport
             'errors' => $this->errors,
             'stats' => $this->stats,
         ];
+
+        return $this->paths ? $this->paths->apply($report) : $report;
     }
 }
