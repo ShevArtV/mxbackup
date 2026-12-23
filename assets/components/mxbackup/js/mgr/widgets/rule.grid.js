@@ -22,7 +22,7 @@ MxBackup.grid.Masking = function (config) {
             {text: _('mxbackup_truncate_table'), disabled: !MxBackup.config.canManage, handler: this.truncateTable, scope: this}
         ],
         listeners: {rowDblClick: {fn: this.editRule, scope: this}},
-        viewConfig: {emptyText: _('mxbackup_select_table')}
+        viewConfig: {forceFit: true, scrollOffset: 18, emptyText: _('mxbackup_select_table')}
     });
     MxBackup.grid.Masking.superclass.constructor.call(this, config);
     this.bindActions();
