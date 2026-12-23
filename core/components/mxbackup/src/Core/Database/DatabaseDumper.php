@@ -83,6 +83,7 @@ final class DatabaseDumper
         $meta = $this->database->describeTable($table);
         if ($this->masker) {
             $this->masker->validateTable($table, $meta);
+            $meta = ColumnInfo::withUnique($meta, $this->database->select('SHOW KEYS FROM ' . ColumnInfo::identifier($table)));
         }
         $id = ColumnInfo::identifier($table);
         $file->write($this->comment('Table ' . $table) . 'DROP TABLE IF EXISTS ' . $id . ";\n"

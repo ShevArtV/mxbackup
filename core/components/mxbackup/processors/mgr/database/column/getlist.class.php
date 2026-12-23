@@ -44,12 +44,13 @@ class mxBackupDatabaseColumnGetListProcessor extends modProcessor
         }
         foreach ($meta as $column => $columnMeta) {
             $effective = $this->columnRule($table, $column, $standard, $custom);
+            $detected = !$effective && $standard ? \MxBackup\Core\Masking\PersonalColumns::action($table, $column, $meta) : null;
             $rows[] = [
                 'column' => $column,
                 'type' => isset($columnMeta['Type']) ? $columnMeta['Type'] : '',
                 'nullable' => isset($columnMeta['Null']) && strtoupper((string)$columnMeta['Null']) === 'YES',
-                'action' => $effective ? $effective['action'] : '',
-                'source' => $effective ? $effective['source'] : 'none',
+                'action' => $effective ? $effective['action'] : (string) $detected,
+                'source' => $effective ? $effective['source'] : ($detected !== null ? 'standard' : 'none'),
                 'rule_id' => $effective ? $effective['rule_id'] : 0,
                 'target_type' => $effective ? $effective['target_type'] : 'column',
                 'target' => $effective ? $effective['target'] : ($table . '.' . $column),

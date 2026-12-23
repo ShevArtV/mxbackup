@@ -33,7 +33,7 @@ MxBackup.formatBytes = function (value) {
 MxBackup.actionLabel = function (action) {
     var labels = {
         mask: _('mxbackup_action_mask'), hide: _('mxbackup_action_hide'),
-        hash: _('mxbackup_action_hash'), replace: _('mxbackup_action_replace'),
+        hash: _('mxbackup_action_hash'), replace: _('mxbackup_action_replace'), keep: _('mxbackup_action_keep'),
         truncate: _('mxbackup_action_truncate')
     };
     return labels[action] || _('mxbackup_action_none');

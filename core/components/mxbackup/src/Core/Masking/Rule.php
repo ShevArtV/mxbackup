@@ -21,7 +21,7 @@ final class Rule
      */
     public function __construct($table, $column, $action, $value = null, $priority = 0, $jsonPath = null, array $when = [])
     {
-        if (!in_array($action, ['mask', 'hide', 'truncate', 'hash', 'replace'], true)) {
+        if (!in_array($action, ['mask', 'hide', 'truncate', 'hash', 'replace', 'keep'], true)) {
             throw new InvalidArgumentException('Неизвестное действие masking: ' . $action);
         }
         $this->table = (string)$table;

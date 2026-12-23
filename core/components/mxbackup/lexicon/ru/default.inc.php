@@ -78,6 +78,7 @@ $_lang['mxbackup_action_mask'] = 'Заменить тестовыми данны
 $_lang['mxbackup_action_hide'] = 'Очистить значение';
 $_lang['mxbackup_action_hash'] = 'SHA-256 hash';
 $_lang['mxbackup_action_replace'] = 'Заданное значение';
+$_lang['mxbackup_action_keep'] = 'Не менять';
 $_lang['mxbackup_action_truncate'] = 'Очистить таблицу';
 $_lang['mxbackup_whole_table'] = 'Вся таблица';
 $_lang['mxbackup_select_table'] = 'Выберите профиль и таблицу.';

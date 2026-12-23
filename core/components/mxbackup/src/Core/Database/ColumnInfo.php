@@ -43,6 +43,23 @@ final class ColumnInfo
         ], true);
     }
 
+    /**
+     * Отметить колонки, входящие в уникальные ключи.
+     *
+     * @param array $keys Строки SHOW KEYS.
+     */
+    public static function withUnique(array $columns, array $keys)
+    {
+        foreach ($keys as $row) {
+            $row = array_change_key_case($row, CASE_LOWER);
+            $name = isset($row['column_name']) ? (string) $row['column_name'] : '';
+            if ((int) $row['non_unique'] === 0 && isset($columns[$name])) {
+                $columns[$name]['Unique'] = true;
+            }
+        }
+        return $columns;
+    }
+
     /** Литерал SQL для значения колонки. */
     public static function literal($value, array $meta, callable $quote)
     {

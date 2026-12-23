@@ -32,6 +32,12 @@ final class StandardRules
             '*access_key*',
             '*auth_key*',
             '*_credentials',
+            '*merchant*',
+            '*_login',
+            '*webhook*',
+            '*client_id*',
+            '*shop_id*',
+            '*_dsn',
 
             '!*_length',
             '!*_ttl',
@@ -79,6 +85,9 @@ final class StandardRules
     {
         $rules = [
             new Rule('*_session', '*', 'truncate', null, -1000),
+            new Rule('*_manager_log', '*', 'truncate', null, -1000),
+            new Rule('*_active_users', '*', 'truncate', null, -1000),
+            new Rule('*_active_user_sessions', '*', 'truncate', null, -1000),
 
             new Rule('*_users', 'username', 'mask', null, -900),
             new Rule('*_users', 'password', 'hide', null, -900),

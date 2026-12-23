@@ -23,6 +23,44 @@ final class JsonPathMasker
         return json_encode($masked, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 
+    /**
+     * Заменить личное, не трогая остальное: значение без личных данных
+     * возвращается байт в байт.
+     */
+    public function maskKnown($value, $seed)
+    {
+        $decoded = json_decode((string) $value);
+        if (json_last_error() !== JSON_ERROR_NONE) {
+            return $value;
+        }
+        $changed = false;
+        $masked = $this->walkKnown($decoded, (string) $seed, $changed);
+        return $changed ? json_encode($masked, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION) : $value;
+    }
+
+    private function walkKnown($data, $seed, &$changed)
+    {
+        $isObject = is_object($data);
+        $items = $isObject ? get_object_vars($data) : $data;
+        foreach ($items as $key => $value) {
+            $path = $seed . '|' . $key;
+            if (is_array($value) || is_object($value)) {
+                $items[$key] = $this->walkKnown($value, $path, $changed);
+                continue;
+            }
+            if ($value === null || is_bool($value) || $value === '') {
+                continue;
+            }
+            $kind = $isObject ? PersonalColumns::kind($key, array_keys($items)) : null;
+            $kind = $kind !== null ? $kind : PersonalColumns::wholeValue($value);
+            if ($kind !== null) {
+                $items[$key] = PersonalColumns::isCleared($kind) ? '' : FakeValue::make($kind, $path);
+                $changed = true;
+            }
+        }
+        return $isObject ? (object) $items : $items;
+    }
+
     public function applyPath($value, $path, $action, $replacement, $seed)
     {
         if (!is_string($value) || trim($value) === '') return $value;

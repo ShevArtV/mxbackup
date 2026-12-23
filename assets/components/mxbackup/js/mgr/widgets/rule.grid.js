@@ -99,7 +99,7 @@ Ext.extend(MxBackup.grid.Masking, MODx.grid.Grid, {
     ruleWindow: function (record) {
         var grid = this, actionCombo = new MODx.combo.ComboBox({
             fieldLabel:_('mxbackup_masking_action'),name:'mask_action',anchor:'100%',mode:'local',triggerAction:'all',editable:false,
-            store:new Ext.data.ArrayStore({fields:['value','display'],data:[['mask',_('mxbackup_action_mask')],['hide',_('mxbackup_action_hide')],['hash',_('mxbackup_action_hash')],['replace',_('mxbackup_action_replace')]]}),
+            store:new Ext.data.ArrayStore({fields:['value','display'],data:[['mask',_('mxbackup_action_mask')],['hide',_('mxbackup_action_hide')],['hash',_('mxbackup_action_hash')],['replace',_('mxbackup_action_replace')],['keep',_('mxbackup_action_keep')]]}),
             displayField:'display',valueField:'value',value:record.get('action') || 'mask'
         });
         var replacementField = new Ext.form.TextArea({

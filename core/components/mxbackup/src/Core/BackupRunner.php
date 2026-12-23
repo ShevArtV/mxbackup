@@ -15,9 +15,7 @@ use MxBackup\Core\Database\TableSelector;
 use MxBackup\Core\Delivery\MailDelivery;
 use MxBackup\Core\Files\FileCollector;
 use MxBackup\Core\Files\FileRuleMatcher;
-use MxBackup\Core\Masking\Masker;
-use MxBackup\Core\Masking\RuleFactory;
-use MxBackup\Core\Masking\StandardRules;
+use MxBackup\Core\Masking\DevMasking;
 use MxBackup\Core\Progress\NullProgress;
 use MxBackup\Core\Progress\ProgressInterface;
 use MxBackup\Core\Report\ManifestBuilder;
@@ -171,35 +169,19 @@ class BackupRunner
             $report->set('table_names', $tables);
             $report->set('dry_run', (bool)$dryRun);
 
-            $rules = [];
-            if (!empty($profile['masking']['standard'])) {
-                $rules = StandardRules::rules();
+            $masking = $mode === 'dev' ? new DevMasking($profile) : null;
+            foreach (['masking_tables', 'truncated_tables'] as $key) {
+                $report->set($key, []);
             }
-            $customRules = isset($profile['masking']['rules']) && is_array($profile['masking']['rules'])
-                ? $profile['masking']['rules'] : [];
-            $rules = array_merge($rules, (new RuleFactory())->createMany($customRules));
-            $masker = $mode === 'dev' ? new Masker($rules, null, StandardRules::requiredColumns()) : null;
-            $maskingPlan = [];
-            $maskedColumns = 0;
-            $truncatedTables = [];
-            if ($masker) {
+            $report->set('masked_columns', 0);
+            if ($masking) {
                 $this->progress->total(count($tables));
-                foreach ($tables as $table) {
+                $masking->plan($tables, function ($table) use ($cancellation) {
                     $cancellation->checkpoint();
                     $this->progress->advance(1, $table);
-                    $plan = $masker->planTable($table, $this->platform->database()->describeTable($table));
-                    if ($plan['truncated']) {
-                        $truncatedTables[] = $table;
-                    }
-                    if ($plan['truncated'] || $plan['columns']) {
-                        $maskingPlan[$table] = $plan;
-                    }
-                    $maskedColumns += count($plan['columns']);
-                }
+                    return $this->platform->database()->describeTable($table);
+                }, $report);
             }
-            $report->set('masking_tables', $maskingPlan);
-            $report->set('masked_columns', $maskedColumns);
-            $report->set('truncated_tables', $truncatedTables);
             $encryption = isset($profile['encryption']) && is_array($profile['encryption'])
                 ? $profile['encryption']
                 : ['enabled' => false, 'password' => ''];
@@ -234,7 +216,7 @@ class BackupRunner
                 isset($databaseConfig['include_tables']) ? $databaseConfig['include_tables'] : ['*'],
                 isset($databaseConfig['exclude_tables']) ? $databaseConfig['exclude_tables'] : []
             );
-            $databaseReport = (new DatabaseDumper($this->platform->database(), $masker, $objects))->dump(
+            $databaseReport = (new DatabaseDumper($this->platform->database(), $masking ? $masking->getMasker() : null, $objects))->dump(
                 $sqlPath,
                 $tables,
                 isset($config['batch_size']) ? (int)$config['batch_size'] : 500,
@@ -250,7 +232,10 @@ class BackupRunner
             }
             $report->set('database', $databaseReport);
 
+            $maskingStatus = $masking ? $masking->conclude($report) : 'not_applied';
+
             $manifest = (new ManifestBuilder())->build([
+                'masking' => $maskingStatus,
                 'mxbackup_version' => self::VERSION,
                 'modx_version' => $this->platform->getPlatformVersion(),
                 'profile' => $profileName,

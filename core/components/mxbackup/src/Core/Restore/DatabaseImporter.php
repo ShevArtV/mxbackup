@@ -28,7 +28,12 @@ final class DatabaseImporter
         });
     }
 
-    public function import($sqlPath, ?ProgressInterface $progress = null)
+    /**
+     * @param bool $skipDuplicates Обезличенная копия прежних версий могла стереть
+     *                             разные значения уникального ключа в одинаковые:
+     *                             такие строки пропускаем и называем.
+     */
+    public function import($sqlPath, ?ProgressInterface $progress = null, $skipDuplicates = false)
     {
         $progress = $progress ?: new NullProgress();
         $progress->advance(0, 'проверка дампа');
@@ -40,16 +45,22 @@ final class DatabaseImporter
         $statements = 0;
         $seen = 0;
         $warnings = [];
+        $skipped = [];
         $legacy = new LegacyInsert();
         $session = new SqlSession($this->database);
         $session->enter(['sql_mode' => 'NO_AUTO_VALUE_ON_ZERO', 'foreign_key_checks' => '0']);
         try {
-            $this->each($sqlPath, function ($sql, $bytes) use (&$statements, &$seen, &$warnings, $legacy, $progress) {
+            $this->each($sqlPath, function ($sql, $bytes) use (&$statements, &$seen, &$warnings, &$skipped, $legacy, $progress, $skipDuplicates) {
                 $legacy->remember($sql);
                 try {
                     $this->database->executeRestoreStatement($legacy->convert($sql));
                     $statements++;
                 } catch (\Throwable $e) {
+                    if ($skipDuplicates && stripos($e->getMessage(), 'Duplicate entry') !== false
+                        && preg_match('/^INSERT\s+INTO\s+`((?:[^`]|``)+)`/i', $sql, $match)) {
+                        $skipped[$match[1]] = (isset($skipped[$match[1]]) ? $skipped[$match[1]] : 0) + 1;
+                        return;
+                    }
                     if (!$this->isSchemaObject($sql)) {
                         throw $e;
                     }
@@ -64,6 +75,10 @@ final class DatabaseImporter
             });
         } finally {
             $session->leave();
+        }
+        foreach ($skipped as $table => $rows) {
+            $warnings[] = 'Таблица ' . $table . ': пропущено строк с повтором уникального ключа — ' . $rows
+                . '. Значения стёрты при обезличивании копии.';
         }
         return ['statements' => $statements, 'bytes' => filesize($sqlPath) ?: 0, 'warnings' => $warnings];
     }

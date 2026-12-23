@@ -17,7 +17,7 @@ final class ManifestBuilder
             'site_root' => $context['site_root'],
             'payload_checksums' => isset($context['payload_checksums']) ? $context['payload_checksums'] : [],
             'status' => 'payload_ready',
-            'masking' => isset($context['mode']) && $context['mode'] === 'dev' ? 'applied' : 'not_applied',
+            'masking' => isset($context['masking']) ? $context['masking'] : 'not_applied',
             'warnings' => $report->toArray()['warnings'],
             'stats' => $report->toArray()['stats'],
         ];

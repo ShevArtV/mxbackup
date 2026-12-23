@@ -159,7 +159,11 @@ final class RestoreRunner
                 $this->progress->stage('Импорт базы');
                 $objects = new SchemaObjects($this->platform->database());
                 $triggers = $objects->triggerNames();
-                $imported = $importer->import($info['database_path'], $this->progress);
+                $imported = $importer->import(
+                    $info['database_path'],
+                    $this->progress,
+                    isset($info['manifest']['mode']) && $info['manifest']['mode'] === 'dev'
+                );
                 // Триггер исчезает вместе с заменённой таблицей, а копии прежних
                 // версий триггеров не содержат.
                 $lost = array_diff($triggers, $objects->triggerNames());
