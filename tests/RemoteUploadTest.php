@@ -43,7 +43,7 @@ final class RemoteUploadTest extends TestCase
 
     protected function tearDown(): void
     {
-        foreach (glob($this->storage . '/{,.}*', GLOB_BRACE) ?: [] as $file) {
+        foreach (array_merge(glob($this->storage . "/*") ?: [], glob($this->storage . "/.*") ?: []) as $file) {
             if (is_file($file)) {
                 @unlink($file);
             }
@@ -186,6 +186,49 @@ final class RemoteUploadTest extends TestCase
         $this->expectExceptionMessage('remote.keep_local: минимум 1');
 
         $this->runBackup($remote, ['keep_local' => 0]);
+    }
+
+    /**
+     * @dataProvider unconfirmed
+     */
+    public function testUnconfirmedUploadIsNotADelivery(callable $onStat)
+    {
+        $older = $this->storage . '/mxbackup-prod-20260101-000000.zip';
+        file_put_contents($older, 'старая копия');
+        touch($older, time() - 86400);
+        $remote = new FakeRemoteStorage();
+        $remote->onStat = $onStat;
+        $remote->seed('mxbackup-prod-20250101-000000.zip', time() - (400 * 86400));
+
+        [$result] = $this->runBackup($remote, ['keep_local' => 1, 'retention' => ['days' => 30, 'count' => 1]]);
+
+        self::assertSame('warning', $result->getReport()['status']);
+        self::assertSame('error', $result->getReport()['stats']['remote']['status']);
+        self::assertSame([], $remote->deleted);
+        self::assertFileExists($older);
+    }
+
+    public function unconfirmed()
+    {
+        return [
+            'объекта нет' => [static function () { return null; }],
+            'другой размер' => [static function ($stat) { return ['size' => $stat['size'] - 1] + $stat; }],
+            'другая сумма' => [static function ($stat) { return ['sha256' => str_repeat('0', 64)] + $stat; }],
+        ];
+    }
+
+    public function testRotationKeepsOtherProfiles()
+    {
+        $foreign = $this->storage . '/mxbackup-dev-20250101-000000.zip';
+        file_put_contents($foreign, 'dev');
+        touch($foreign, time() - (400 * 86400));
+        $remote = new FakeRemoteStorage();
+        $remote->seed('mxbackup-dev-20250101-000000.zip', time() - (400 * 86400));
+
+        $this->runBackup($remote, ['keep_local' => 1, 'retention' => ['days' => 30, 'count' => 1]]);
+
+        self::assertFileExists($foreign);
+        self::assertSame([], $remote->deleted);
     }
 
     public function testRemoteRetentionRunsAfterUpload()

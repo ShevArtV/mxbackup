@@ -15,9 +15,9 @@ final class DatabaseImporterTest extends TestCase
         $database = new FakeDatabase([]);
         $report = (new DatabaseImporter($database))->import($path);
         self::assertSame(3, $report['statements']);
-        self::assertCount(3, $database->restoredStatements);
-        self::assertStringContainsString("DEFAULT 'a;b'", $database->restoredStatements[1]);
-        self::assertStringContainsString("'x\\';y'", $database->restoredStatements[2]);
+        self::assertCount(2, $database->restoredStatements);
+        self::assertStringContainsString("DEFAULT 'a;b'", $database->restoredStatements[0]);
+        self::assertStringContainsString("'x\\';y'", $database->restoredStatements[1]);
         @unlink($path);
     }
 

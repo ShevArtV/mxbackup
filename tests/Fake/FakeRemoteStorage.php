@@ -32,7 +32,7 @@ final class FakeRemoteStorage implements RemoteStorageInterface
         return 'fake://storage/';
     }
 
-    public function upload($path, $name, array $metadata = [], callable $checkpoint = null, ProgressInterface $progress = null)
+    public function upload($path, $name, array $metadata = [], ?callable $checkpoint = null, ?ProgressInterface $progress = null)
     {
         if ($checkpoint) $checkpoint();
         if ($this->failUpload) {
@@ -61,6 +61,19 @@ final class FakeRemoteStorage implements RemoteStorageInterface
         file_put_contents($target, 'restored:' . $name);
 
         return $target;
+    }
+
+    /** @var callable|null Подменить ответ хранилища о принятом объекте. */
+    public $onStat;
+
+    public function stat($name)
+    {
+        $stat = isset($this->objects[$name]) ? [
+            'size' => $this->objects[$name]['size'],
+            'sha256' => isset($this->objects[$name]['metadata']['sha256']) ? $this->objects[$name]['metadata']['sha256'] : '',
+        ] : null;
+
+        return $this->onStat ? call_user_func($this->onStat, $stat) : $stat;
     }
 
     public function listArchives()

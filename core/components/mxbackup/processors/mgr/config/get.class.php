@@ -1,5 +1,7 @@
 <?php
 
+require_once dirname(__DIR__) . '/access.php';
+
 class mxBackupConfigGetProcessor extends modProcessor
 {
     private $fields = [
@@ -21,7 +23,7 @@ class mxBackupConfigGetProcessor extends modProcessor
 
     public function checkPermissions()
     {
-        return $this->modx->hasPermission('mxbackup_view');
+        return mxBackupAccess::allowed($this->modx, 'mxbackup_view');
     }
 
     public function process()

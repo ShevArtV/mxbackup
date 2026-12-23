@@ -20,7 +20,7 @@ final class RemoteRetentionPolicyTest extends TestCase
     {
         $storage = new FakeRemoteStorage();
         foreach ($ages as $index => $days) {
-            $storage->seed('mxbackup-prod-' . $index . '.zip', $now - ($days * self::DAY));
+            $storage->seed('mxbackup-prod-20260101-00000' . $index . '.zip', $now - ($days * self::DAY));
         }
 
         return $storage;
@@ -31,11 +31,11 @@ final class RemoteRetentionPolicyTest extends TestCase
         $now = 1770000000;
         $storage = $this->storage([0, 1, 2, 3, 4], $now);
 
-        $result = (new RemoteRetentionPolicy())->cleanup($storage, 0, 2, $now);
+        $result = (new RemoteRetentionPolicy())->cleanup($storage, 'prod', 0, 2, $now);
 
         $this->assertCount(3, $result['deleted']);
         $this->assertSame(
-            ['mxbackup-prod-0.zip', 'mxbackup-prod-1.zip'],
+            ['mxbackup-prod-20260101-000000.zip', 'mxbackup-prod-20260101-000001.zip'],
             array_column($storage->listArchives(), 'name')
         );
     }
@@ -45,9 +45,9 @@ final class RemoteRetentionPolicyTest extends TestCase
         $now = 1770000000;
         $storage = $this->storage([1, 40, 50], $now);
 
-        $result = (new RemoteRetentionPolicy())->cleanup($storage, 30, 0, $now);
+        $result = (new RemoteRetentionPolicy())->cleanup($storage, 'prod', 30, 0, $now);
 
-        $this->assertSame(['mxbackup-prod-1.zip', 'mxbackup-prod-2.zip'], $result['deleted']);
+        $this->assertSame(['mxbackup-prod-20260101-000001.zip', 'mxbackup-prod-20260101-000002.zip'], $result['deleted']);
     }
 
     /**
@@ -59,9 +59,9 @@ final class RemoteRetentionPolicyTest extends TestCase
         $now = 1770000000;
         $storage = $this->storage([100, 200, 300], $now);
 
-        $result = (new RemoteRetentionPolicy())->cleanup($storage, 30, 2, $now);
+        $result = (new RemoteRetentionPolicy())->cleanup($storage, 'prod', 30, 2, $now);
 
-        $this->assertSame(['mxbackup-prod-2.zip'], $result['deleted']);
+        $this->assertSame(['mxbackup-prod-20260101-000002.zip'], $result['deleted']);
         $this->assertCount(2, $storage->listArchives());
     }
 
@@ -70,7 +70,7 @@ final class RemoteRetentionPolicyTest extends TestCase
         $now = 1770000000;
         $storage = $this->storage([1, 100], $now);
 
-        $result = (new RemoteRetentionPolicy())->cleanup($storage, 0, 0, $now);
+        $result = (new RemoteRetentionPolicy())->cleanup($storage, 'prod', 0, 0, $now);
 
         $this->assertSame([], $result['deleted']);
         $this->assertCount(2, $storage->listArchives());
@@ -84,12 +84,12 @@ final class RemoteRetentionPolicyTest extends TestCase
     {
         $now = 1770000000;
         $storage = $this->storage([0, 10, 20], $now);
-        $storage->undeletable = ['mxbackup-prod-2.zip'];
+        $storage->undeletable = ['mxbackup-prod-20260101-000002.zip'];
 
-        $result = (new RemoteRetentionPolicy())->cleanup($storage, 0, 1, $now);
+        $result = (new RemoteRetentionPolicy())->cleanup($storage, 'prod', 0, 1, $now);
 
-        $this->assertSame(['mxbackup-prod-1.zip'], $result['deleted']);
+        $this->assertSame(['mxbackup-prod-20260101-000001.zip'], $result['deleted']);
         $this->assertCount(1, $result['errors']);
-        $this->assertStringContainsString('mxbackup-prod-2.zip', $result['errors'][0]);
+        $this->assertStringContainsString('mxbackup-prod-20260101-000002.zip', $result['errors'][0]);
     }
 }

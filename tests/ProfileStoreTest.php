@@ -16,23 +16,19 @@ final class ProfileStoreTest extends TestCase
 
     protected function tearDown(): void
     {
-        if (!is_dir($this->directory)) return;
-        foreach (glob($this->directory . '/*') ?: [] as $file) {
-            @unlink($file);
-        }
-        @rmdir($this->directory);
+        exec('rm -rf ' . escapeshellarg($this->directory));
     }
 
-    public function testProfilesAreStoredAsExecutablePhpConfigurationFiles()
+    public function testProfilesAreStoredAsJsonFiles()
     {
         $store = new ProfileStore($this->directory);
         $saved = $store->save($this->profile('dev'));
 
         self::assertSame('dev', $saved['name']);
-        self::assertFileExists($this->directory . '/dev.php');
+        self::assertFileExists($this->directory . '/dev.json');
         self::assertSame('dev', $store->find('dev')['mode']);
         self::assertSame(['dev'], array_keys($store->all(true)));
-        self::assertStringStartsWith("<?php\n\nreturn ", file_get_contents($this->directory . '/dev.php'));
+        self::assertSame('dev', json_decode(file_get_contents($this->directory . '/dev.json'), true)['name']);
         self::assertSame([], glob($this->directory . '/.mxbackup-*') ?: []);
     }
 
@@ -56,9 +52,13 @@ final class ProfileStoreTest extends TestCase
     public function testProfileCanBeRenamedWithoutLeavingOldFile()
     {
         $store = new ProfileStore($this->directory);
-        $profile = $store->save($this->profile('custom'));
+        $profile = $this->profile('custom');
+        $profile['encryption'] = ['enabled' => true, 'password' => 'archive-pass'];
+        $profile = $store->save($profile);
         $profile['name'] = 'staging';
         $store->save($profile, 'custom');
+        self::assertSame('archive-pass', $store->find('staging')['encryption']['password']);
+        self::assertSame([], $store->getSecrets()->get('custom'));
 
         self::assertNull($store->find('custom'));
         self::assertSame('staging', $store->find('staging')['name']);

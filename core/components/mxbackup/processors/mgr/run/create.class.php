@@ -1,7 +1,10 @@
 <?php
+
+require_once dirname(__DIR__) . '/access.php';
+
 class mxBackupRunCreateProcessor extends modProcessor
 {
-    public function checkPermissions(){return $this->modx->hasPermission('mxbackup_run');}
+    public function checkPermissions(){return mxBackupAccess::allowed($this->modx, 'mxbackup_run');}
     public function process(){
         set_time_limit(0);
         if (session_status() === PHP_SESSION_ACTIVE) session_write_close();

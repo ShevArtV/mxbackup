@@ -2,10 +2,11 @@
 
 namespace MxBackup\Core\Restore;
 
+use MxBackup\Core\Archive\TarReader;
+use MxBackup\Core\Archive\ZipEntryReader;
+use MxBackup\Core\Files\OutputFile;
 use MxBackup\Core\Progress\NullProgress;
 use MxBackup\Core\Progress\ProgressInterface;
-use PharData;
-use RecursiveIteratorIterator;
 use RuntimeException;
 use ZipArchive;
 
@@ -62,7 +63,7 @@ final class ArchiveReader
         ];
     }
 
-    public function extract($archivePath, $workspace, $password = null, ProgressInterface $progress = null)
+    public function extract($archivePath, $workspace, $password = null, ?ProgressInterface $progress = null)
     {
         $progress = $progress ?: new NullProgress();
         $info = $this->inspect($archivePath, $password);
@@ -156,38 +157,38 @@ final class ArchiveReader
 
     private function inspectTar($archivePath)
     {
-        if (!class_exists('PharData')) {
-            throw new RuntimeException('Для восстановления tar.gz требуется Phar.');
-        }
+        $reader = new TarReader($archivePath);
+        $entries = [];
         try {
-            $tar = new PharData($archivePath);
-            $iterator = new RecursiveIteratorIterator($tar, RecursiveIteratorIterator::SELF_FIRST);
-            $entries = [];
-            foreach ($iterator as $file) {
-                $name = $this->validateEntryName($iterator->getSubPathName());
-                if ($file->isLink()) {
-                    throw new RuntimeException('Символические ссылки в архиве запрещены: ' . $name);
-                }
-                $entry = ['size' => $file->isFile() ? (int)$file->getSize() : 0, 'directory' => $file->isDir()];
-                if ($name === 'site' && !$entry['directory']) {
-                    throw new RuntimeException('Элемент site в архиве должен быть каталогом.');
-                }
+            while (($item = $reader->next()) !== null) {
+                $name = $this->tarEntryName($item);
+                $directory = $item['type'] === 'directory';
+                $entry = ['size' => $directory ? 0 : $item['size'], 'directory' => $directory];
                 if ($name === 'mxbackup-manifest.json') {
                     if ($entry['size'] > 10485760) {
                         throw new RuntimeException('Manifest превышает допустимый размер.');
                     }
-                    $entry['content'] = $file->getContent();
+                    $entry['content'] = $reader->readAll();
                     $entry['encrypted'] = false;
                 }
                 $entries[$name] = $entry;
             }
-            unset($tar);
-            return $entries;
-        } catch (RuntimeException $e) {
-            throw $e;
-        } catch (\Throwable $e) {
-            throw new RuntimeException('Не удалось открыть tar.gz: ' . $e->getMessage(), 0, $e);
+        } finally {
+            $reader->close();
         }
+        return $entries;
+    }
+
+    private function tarEntryName(array $item)
+    {
+        $name = $this->validateEntryName($item['name']);
+        if ($item['type'] !== 'file' && $item['type'] !== 'directory') {
+            throw new RuntimeException('Символические ссылки и особые файлы в архиве запрещены: ' . $name);
+        }
+        if (rtrim($name, '/') === 'site' && $item['type'] !== 'directory') {
+            throw new RuntimeException('Элемент site в архиве должен быть каталогом.');
+        }
+        return $name;
     }
 
     private function extractZip($archivePath, $workspace, $password, ProgressInterface $progress)
@@ -196,9 +197,7 @@ final class ArchiveReader
         if ($zip->open($archivePath) !== true) {
             throw new RuntimeException('Не удалось открыть ZIP-архив.');
         }
-        if ($password !== null && $password !== '') {
-            $zip->setPassword((string)$password);
-        }
+        $reader = new ZipEntryReader($zip, $archivePath, $password);
         try {
             for ($index = 0; $index < $zip->numFiles; $index++) {
                 $stat = $zip->statIndex($index);
@@ -215,20 +214,18 @@ final class ArchiveReader
                     continue;
                 }
                 $this->ensureDirectory(dirname($target));
-                $input = $zip->getStream($name);
-                if (!$input) {
-                    throw new RuntimeException('Не удалось распаковать элемент: ' . $name . '. Проверьте пароль.');
+                if (file_exists($target)) {
+                    throw new RuntimeException('Повторяющийся путь в архиве: ' . $name);
                 }
-                $output = fopen($target, 'xb');
-                if (!$output) {
-                    fclose($input);
-                    throw new RuntimeException('Не удалось создать временный файл: ' . $name);
-                }
-                $copied = stream_copy_to_stream($input, $output);
-                fclose($input);
-                fclose($output);
-                if ($copied === false || $copied !== (int)$stat['size']) {
-                    throw new RuntimeException('Элемент распакован не полностью: ' . $name);
+                $output = new OutputFile($target);
+                try {
+                    $reader->read($index, static function ($chunk) use ($output) {
+                        $output->write($chunk);
+                    });
+                } catch (RuntimeException $e) {
+                    throw new RuntimeException('Не удалось распаковать архив: ' . $e->getMessage() . '. Проверьте пароль и целостность файла.', 0, $e);
+                } finally {
+                    $output->close();
                 }
                 @chmod($target, $this->zipEntryMode($zip, $index));
                 $progress->advance(1, $name);
@@ -240,29 +237,31 @@ final class ArchiveReader
 
     private function extractTar($archivePath, $workspace, ProgressInterface $progress)
     {
+        $reader = new TarReader($archivePath);
         try {
-            $tar = new PharData($archivePath);
-            $iterator = new RecursiveIteratorIterator($tar, RecursiveIteratorIterator::SELF_FIRST);
-            foreach ($iterator as $file) {
-                $name = $this->validateEntryName($iterator->getSubPathName());
+            while (($item = $reader->next()) !== null) {
+                $name = $this->tarEntryName($item);
                 $target = $this->targetPath($workspace, $name);
-                if ($file->isDir()) {
+                if ($item['type'] === 'directory') {
                     $this->ensureDirectory($target);
                     $progress->advance(1, $name);
                     continue;
                 }
                 $this->ensureDirectory(dirname($target));
-                if (!copy($file->getPathname(), $target)) {
-                    throw new RuntimeException('Не удалось распаковать элемент: ' . $name);
+                // Повтор имени в tar законен: действует последняя запись.
+                $output = new OutputFile($target);
+                try {
+                    while (($chunk = $reader->read()) !== '') {
+                        $output->write($chunk);
+                    }
+                } finally {
+                    $output->close();
                 }
-                @chmod($target, $file->getPerms() & 0777 ?: 0644);
+                @chmod($target, $item['mode'] | 0400);
                 $progress->advance(1, $name);
             }
-            unset($tar);
-        } catch (RuntimeException $e) {
-            throw $e;
-        } catch (\Throwable $e) {
-            throw new RuntimeException('Не удалось распаковать tar.gz: ' . $e->getMessage(), 0, $e);
+        } finally {
+            $reader->close();
         }
     }
 

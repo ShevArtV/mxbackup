@@ -9,16 +9,24 @@ use RuntimeException;
 /** Однопроходный POSIX ustar writer без промежуточного несжатого TAR. */
 final class TarGzStreamWriter
 {
+    /** Файлы до этого размера читаются в память целиком: длина известна точно. */
+    const IN_MEMORY = 8388608;
+    const ATTEMPTS = 3;
+
     private $stream;
+    /** @var PackReport */
+    private $report;
     private $checkpoint;
 
-    public function write($path, iterable $files, $sqlPath, $manifestPath, callable $checkpoint = null, ProgressInterface $progress = null)
+    /** @return PackReport */
+    public function write($path, iterable $files, $sqlPath, $manifestPath, ?callable $checkpoint = null, ?ProgressInterface $progress = null)
     {
         if (!function_exists('gzopen')) {
             throw new RuntimeException('Для tar.gz требуется расширение zlib.');
         }
         $progress = $progress ?: new NullProgress();
         $this->checkpoint = $checkpoint;
+        $this->report = new PackReport();
         $this->stream = gzopen($path, 'wb6');
         if ($this->stream === false) {
             throw new RuntimeException('Не удалось создать tar.gz: ' . $path);
@@ -26,12 +34,12 @@ final class TarGzStreamWriter
 
         try {
             foreach ($files as $file) {
-                $this->addFile($file['absolute'], 'site/' . $file['relative']);
+                $this->addSiteFile($file['absolute'], 'site/' . $file['relative']);
                 $progress->advance(1, $file['relative']);
             }
-            $this->addFile($sqlPath, 'database.sql');
+            $this->addOwnFile($sqlPath, 'database.sql');
             $progress->advance(1, 'database.sql');
-            $this->addFile($manifestPath, 'mxbackup-manifest.json');
+            $this->addOwnFile($manifestPath, 'mxbackup-manifest.json');
             $progress->advance(1, 'mxbackup-manifest.json');
             $this->writeAll(str_repeat("\0", 1024));
             if (!gzclose($this->stream)) {
@@ -47,55 +55,140 @@ final class TarGzStreamWriter
             throw $e;
         }
 
-        return $path;
+        return $this->report;
     }
 
-    private function addFile($source, $entry)
+    /**
+     * Файл сайта. Всё, что с ним случится по дороге, — не повод терять копию:
+     * отметка уходит в PackReport, а архив остаётся правильным.
+     */
+    private function addSiteFile($source, $entry)
+    {
+        for ($attempt = 1; $attempt <= self::ATTEMPTS; $attempt++) {
+            clearstatcache(true, $source);
+            if (!is_file($source)) {
+                $attempt === 1 ? $this->report->missing($entry) : $this->report->changed($entry);
+                return;
+            }
+            $handle = @fopen($source, 'rb');
+            if ($handle === false) {
+                $this->report->unreadable($entry);
+                return;
+            }
+            try {
+                $complete = $this->writeEntry($handle, $source, $entry);
+            } finally {
+                fclose($handle);
+            }
+            if ($complete) {
+                return;
+            }
+            // Файл укоротили, пока он читался: в архиве он дополнен нулями.
+            // Пишем ещё раз — при распаковке действует последняя запись.
+            $this->report->changed($entry);
+        }
+        $this->report->unreadable($entry);
+    }
+
+    private function addOwnFile($source, $entry)
+    {
+        $handle = fopen($source, 'rb');
+        if ($handle === false) {
+            throw new RuntimeException('Не удалось открыть файл: ' . $entry);
+        }
+        try {
+            if (!$this->writeEntry($handle, $source, $entry)) {
+                throw new RuntimeException('Не удалось прочитать файл целиком: ' . $entry);
+            }
+        } finally {
+            fclose($handle);
+        }
+    }
+
+    /**
+     * Размер пишется в заголовок до данных, поэтому данных должно быть ровно
+     * столько. Небольшой файл читается целиком заранее, у большого лишнее
+     * отбрасывается, а нехватка дополняется нулями.
+     *
+     * @return bool Содержимое прочитано полностью.
+     */
+    private function writeEntry($handle, $source, $entry)
     {
         $this->check();
-        $size = filesize($source);
-        if ($size === false) {
+        $before = fstat($handle);
+        if ($before === false) {
             throw new RuntimeException('Не удалось определить размер файла: ' . $entry);
         }
-        $mtime = filemtime($source);
-        $mode = fileperms($source);
+        $size = (int) $before['size'];
+        $content = null;
+        if ($size <= self::IN_MEMORY) {
+            $content = $this->readExact($handle, $size);
+            if (strlen($content) !== $size) {
+                $size = strlen($content);
+            }
+        }
+        $this->writeEntryHeader($entry, $size, (int) $before['mtime'], (int) $before['mode'] & 0777);
+        $complete = true;
+        if ($content !== null) {
+            $this->writeAll($content);
+        } else {
+            $left = $size;
+            while ($left > 0) {
+                $chunk = $this->readExact($handle, min(1048576, $left));
+                if ($chunk === '') {
+                    $complete = false;
+                    $chunk = str_repeat("\0", min(1048576, $left));
+                }
+                $this->writeAll($chunk);
+                $left -= strlen($chunk);
+                $this->check();
+            }
+        }
+        $this->pad($size);
+        clearstatcache(true, $source);
+        $after = @stat($source);
+        if ($after === false || $after['size'] !== $before['size'] || $after['mtime'] !== $before['mtime']) {
+            $this->report->changed($entry);
+        } elseif ($size !== (int) $before['size']) {
+            // Файл прежний, а прочитался не весь: это сбой чтения.
+            $complete = false;
+        }
+        $this->report->added($entry, $size);
+        return $complete;
+    }
+
+    private function readExact($handle, $length)
+    {
+        $data = '';
+        while (strlen($data) < $length) {
+            $chunk = @fread($handle, $length - strlen($data));
+            if ($chunk === false || $chunk === '') {
+                break;
+            }
+            $data .= $chunk;
+        }
+        return $data;
+    }
+
+    private function writeEntryHeader($entry, $size, $mtime, $mode)
+    {
         $pax = [];
-        [$name, $prefix] = $this->splitPath($entry);
+        list($name, $prefix) = $this->splitPath($entry);
         if ($name === null) {
-            throw new RuntimeException('Путь слишком длинный для совместимого TAR: ' . $entry);
+            $pax['path'] = $entry;
+            $name = $this->fallbackName($entry);
+            $prefix = '';
         }
         if ($size > 077777777777) {
             $pax['size'] = (string) $size;
         }
         if ($pax) {
             $body = $this->paxBody($pax);
-            $paxName = 'PaxHeaders.mxbackup/' . $this->fallbackName($entry);
-            $this->writeHeader($paxName, '', strlen($body), time(), 0644, 'x');
+            $this->writeHeader('PaxHeaders.mxbackup/' . substr($this->fallbackName($entry), -79), '', strlen($body), time(), 0644, 'x');
             $this->writeAll($body);
             $this->pad(strlen($body));
         }
-
-        $this->writeHeader($name, $prefix, $pax ? min($size, 077777777777) : $size,
-            $mtime === false ? time() : $mtime, $mode === false ? 0644 : ($mode & 0777), '0');
-        $handle = fopen($source, 'rb');
-        if ($handle === false) {
-            throw new RuntimeException('Не удалось открыть файл: ' . $entry);
-        }
-        try {
-            while (!feof($handle)) {
-                $chunk = fread($handle, 1024 * 1024);
-                if ($chunk === false) {
-                    throw new RuntimeException('Ошибка чтения файла: ' . $entry);
-                }
-                if ($chunk !== '') {
-                    $this->writeAll($chunk);
-                    $this->check();
-                }
-            }
-        } finally {
-            fclose($handle);
-        }
-        $this->pad($size);
+        $this->writeHeader($name, $prefix, min($size, 077777777777), max(0, $mtime), $mode ?: 0644, '0');
     }
 
     private function writeHeader($name, $prefix, $size, $mtime, $mode, $type)

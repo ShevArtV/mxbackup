@@ -22,7 +22,7 @@ final class S3RemoteStorage implements RemoteStorageInterface
     /** @var string */
     private $storageClass;
 
-    public function __construct(array $config, S3Client $client = null)
+    public function __construct(array $config, ?S3Client $client = null)
     {
         $this->bucket = isset($config['bucket']) ? (string) $config['bucket'] : '';
         $prefix = isset($config['prefix']) ? trim((string) $config['prefix'], '/') : '';
@@ -36,7 +36,7 @@ final class S3RemoteStorage implements RemoteStorageInterface
         return 's3://' . $this->bucket . '/' . $this->prefix;
     }
 
-    public function upload($path, $name, array $metadata = [], callable $checkpoint = null, ProgressInterface $progress = null)
+    public function upload($path, $name, array $metadata = [], ?callable $checkpoint = null, ?ProgressInterface $progress = null)
     {
         $key = $this->prefix . $name;
         $this->client->putFile($key, $path, $metadata, $this->storageClass, $checkpoint, $progress);
@@ -46,7 +46,38 @@ final class S3RemoteStorage implements RemoteStorageInterface
 
     public function download($name, $target)
     {
-        return $this->client->getObject($this->prefix . $name, $target);
+        $stored = $this->stat($name);
+        if ($stored === null) {
+            throw new \RuntimeException('Архива нет в хранилище: ' . $name);
+        }
+        $this->client->getObject($this->prefix . $name, $target);
+        clearstatcache(true, $target);
+        $complete = filesize($target) === $stored['size']
+            && ($stored['sha256'] === '' || hash_equals($stored['sha256'], (string) hash_file('sha256', $target)));
+        if (!$complete) {
+            @unlink($target);
+            throw new \RuntimeException('Архив скачан не полностью или повреждён: ' . $name);
+        }
+
+        return $target;
+    }
+
+    public function stat($name)
+    {
+        $key = $this->prefix . $name;
+        try {
+            return $this->client->headObject($key);
+        } catch (\RuntimeException $denied) {
+            // Ключу бывает разрешена запись, но не чтение: размер тогда
+            // виден только в списке.
+            foreach ($this->client->listObjects($key) as $object) {
+                if ($object['key'] === $key) {
+                    return ['size' => $object['size'], 'sha256' => ''];
+                }
+            }
+
+            return null;
+        }
     }
 
     public function listArchives()

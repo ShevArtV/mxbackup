@@ -1,7 +1,10 @@
 <?php
+
+require_once dirname(__DIR__) . '/access.php';
+
 class mxBackupRunCancelProcessor extends modProcessor
 {
-    public function checkPermissions(){return $this->modx->hasPermission('mxbackup_run');}
+    public function checkPermissions(){return mxBackupAccess::allowed($this->modx, 'mxbackup_run');}
     public function process(){
         $corePath=$this->modx->getOption('mxbackup.core_path',null,MODX_CORE_PATH.'components/mxbackup/');require_once $corePath.'autoload.php';
         $id=(int)$this->getProperty('id',0);

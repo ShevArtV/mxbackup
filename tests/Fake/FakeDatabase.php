@@ -40,5 +40,20 @@ final class FakeDatabase implements DatabaseAdapterInterface
     public function beginConsistentSnapshot() {}
     public function finishConsistentSnapshot($commit = true) {}
     public function isTransactional($table) { return true; }
-    public function executeRestoreStatement($sql) { $this->restoredStatements[] = $sql; return 1; }
+    public $sessionStatements = [];
+    /** @var callable|null Имитация ошибки сервера: function ($sql). */
+    public $onStatement;
+    public function executeRestoreStatement($sql)
+    {
+        if (preg_match('/^SET (?:SESSION|NAMES)/', $sql)) {
+            $this->sessionStatements[] = $sql;
+            return 0;
+        }
+        if ($this->onStatement) call_user_func($this->onStatement, $sql);
+        $this->restoredStatements[] = $sql;
+        return 1;
+    }
+    /** @var callable|null Ответ на SELECT/SHOW: function ($sql): array. */
+    public $onSelect;
+    public function select($sql) { return $this->onSelect ? call_user_func($this->onSelect, $sql) : []; }
 }

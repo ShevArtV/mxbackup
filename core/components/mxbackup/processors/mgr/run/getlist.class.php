@@ -1,5 +1,7 @@
 <?php
 
+require_once dirname(__DIR__) . '/access.php';
+
 class mxBackupRunGetListProcessor extends modObjectGetListProcessor
 {
     public $classKey = 'mxBackupRun';
@@ -10,7 +12,7 @@ class mxBackupRunGetListProcessor extends modObjectGetListProcessor
 
     public function checkPermissions()
     {
-        return $this->modx->hasPermission('mxbackup_view');
+        return mxBackupAccess::allowed($this->modx, 'mxbackup_view');
     }
 
     public function prepareRow(xPDOObject $object)

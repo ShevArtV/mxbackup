@@ -6,6 +6,26 @@ if ($transport->xpdo) {
         $corePath = $modx->getOption('mxbackup.core_path', null, $modx->getOption('core_path') . 'components/mxbackup/');
         require_once $corePath . 'autoload.php';
         $store = (new \MxBackup\Platform\Modx2\ProfileRepository($modx))->getStore();
+
+        // Настройки прежних версий хранились исполняемыми файлами .php, секреты — внутри.
+        $migration = new \MxBackup\Core\Config\LegacyConfigMigration($store->getDirectory());
+        foreach ($migration->profiles() as $name) {
+            $modx->log(modX::LOG_LEVEL_INFO, '[mxbackup] Профиль ' . $name . ' перенесён в JSON.');
+        }
+        $configured = trim((string) $modx->getOption('mxbackup.config_path', null, ''));
+        $target = $migration->configFile($configured !== '' ? $configured : $modx->getOption('core_path') . 'config/mxbackup.php');
+        if ($target !== null) {
+            $modx->log(modX::LOG_LEVEL_INFO, '[mxbackup] Общий файл настроек перенесён: ' . basename($target));
+            $setting = $configured !== '' ? $modx->getObject('modSystemSetting', ['key' => 'mxbackup.config_path']) : null;
+            if ($setting) {
+                $setting->set('value', $target);
+                $setting->save();
+            }
+        }
+        foreach ($migration->getErrors() as $error) {
+            $modx->log(modX::LOG_LEVEL_ERROR, '[mxbackup] Настройки не перенесены — ' . $error);
+        }
+
         $prefix = (string) $modx->getOption('table_prefix', null, 'modx_');
         $profileTable = $prefix . 'mxbackup_profile';
         $ruleTable = $prefix . 'mxbackup_rule';
@@ -27,7 +47,9 @@ if ($transport->xpdo) {
         }
         foreach ($legacyProfiles as $row) {
             $name = (string) $row['name'];
-            if ($store->find($name)) {
+            try {
+                if ($store->find($name)) continue;
+            } catch (Throwable $e) {
                 continue;
             }
             $profile = json_decode((string) $row['config_json'], true);
@@ -107,10 +129,10 @@ if ($transport->xpdo) {
             ],
         ];
         foreach ($defaults as $name => $profile) {
-            if ($store->find($name)) continue;
             $profile['createdon'] = time();
             $profile['editedon'] = time();
             try {
+                if ($store->find($name)) continue;
                 $store->save($profile);
             } catch (Throwable $e) {
                 $migrationOk = false;
@@ -119,7 +141,9 @@ if ($transport->xpdo) {
         }
 
         foreach ($legacyProfiles as $row) {
-            if (!$store->find((string) $row['name'])) {
+            try {
+                if (!$store->find((string) $row['name'])) $migrationOk = false;
+            } catch (Throwable $e) {
                 $migrationOk = false;
             }
         }

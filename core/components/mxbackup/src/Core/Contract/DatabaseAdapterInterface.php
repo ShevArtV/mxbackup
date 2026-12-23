@@ -22,4 +22,11 @@ interface DatabaseAdapterInterface
     public function finishConsistentSnapshot($commit = true);
     public function isTransactional($table);
     public function executeRestoreStatement($sql);
+
+    /**
+     * Все строки запроса ассоциативными массивами.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function select($sql);
 }

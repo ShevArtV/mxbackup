@@ -95,7 +95,23 @@ final class S3ClientTest extends TestCase
         $client = $this->client();
         $client->status = 404;
 
-        $this->assertFalse($client->exists('nope.zip'));
+        $this->assertNull($client->headObject('nope.zip'));
+    }
+
+    public function testAssemblyErrorInsideSuccessfulResponseIsAnError()
+    {
+        $client = $this->client('<?xml version="1.0"?><Error><Code>InternalError</Code>'
+            . '<Message>Try again</Message></Error>');
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('InternalError');
+        $client->completeMultipartUpload('a.zip', 'id', [['part_number' => 1, 'etag' => 'x']]);
+    }
+
+    public function testEmptyAssemblyResponseIsAnError()
+    {
+        $client = $this->client('');
+        $this->expectException(RuntimeException::class);
+        $client->completeMultipartUpload('a.zip', 'id', [['part_number' => 1, 'etag' => 'x']]);
     }
 
     /**
@@ -249,8 +265,8 @@ final class RecordingS3Client extends S3Client
         array $headers,
         $uploadFile,
         $sink,
-        callable $checkpoint = null,
-        ProgressInterface $progress = null,
+        ?callable $checkpoint = null,
+        ?ProgressInterface $progress = null,
         $body = null
     ) {
         $this->lastUrl = $url;

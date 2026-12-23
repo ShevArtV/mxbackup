@@ -12,15 +12,27 @@ final class ConfigLoader
         if ($path === '') {
             return [];
         }
-        if (!is_file($path) || !is_readable($path)) {
-            throw new RuntimeException('Файл конфигурации недоступен: ' . $path);
+        $path = self::locate($path);
+        if (strtolower(substr($path, -5)) !== '.json') {
+            throw new RuntimeException('Файл конфигурации должен быть в формате JSON (.json): ' . basename($path));
         }
 
-        $config = include $path;
-        if (!is_array($config)) {
-            throw new RuntimeException('Файл конфигурации должен возвращать массив: ' . $path);
-        }
+        return ConfigFile::read($path);
+    }
 
-        return $config;
+    /**
+     * Прежний путь к .php ведёт на перенесённый рядом .json, чтобы задания cron
+     * и настройки не пришлось править вместе с обновлением.
+     */
+    public static function locate($path)
+    {
+        $path = (string) $path;
+        if (strtolower(substr($path, -4)) === '.php') {
+            $json = substr($path, 0, -4) . '.json';
+            if (is_file($json)) {
+                return $json;
+            }
+        }
+        return $path;
     }
 }

@@ -59,7 +59,7 @@ class S3Client
     /** @var array<string, string> protected ради тестового транспорта. */
     protected $lastResponseHeaders = [];
 
-    public function __construct(array $config, CredentialProvider $credentials = null)
+    public function __construct(array $config, ?CredentialProvider $credentials = null)
     {
         $this->bucket = isset($config['bucket']) ? (string) $config['bucket'] : '';
         $this->region = isset($config['region']) && $config['region'] !== '' ? (string) $config['region'] : 'us-east-1';
@@ -95,7 +95,7 @@ class S3Client
      *
      * @param array<string, string> $metadata Пользовательские метаданные (x-amz-meta-*).
      */
-    public function putFile($key, $path, array $metadata = [], $storageClass = '', callable $checkpoint = null, ProgressInterface $progress = null)
+    public function putFile($key, $path, array $metadata = [], $storageClass = '', ?callable $checkpoint = null, ?ProgressInterface $progress = null)
     {
         if (!is_readable($path)) {
             throw new RuntimeException('Файл недоступен для чтения: ' . $path);
@@ -166,8 +166,8 @@ class S3Client
         $path,
         $offset,
         $length,
-        callable $checkpoint = null,
-        ProgressInterface $progress = null
+        ?callable $checkpoint = null,
+        ?ProgressInterface $progress = null
     ) {
         $this->request(
             'PUT',
@@ -208,7 +208,7 @@ class S3Client
         }
         $xml .= '</CompleteMultipartUpload>';
 
-        $this->request(
+        $response = $this->request(
             'POST',
             $key,
             ['uploadId' => (string) $uploadId],
@@ -220,6 +220,13 @@ class S3Client
             null,
             $xml
         );
+
+        // На сборку частей S3 отвечает 200 сразу, а об ошибке сообщает уже в
+        // теле ответа.
+        $result = @simplexml_load_string($response);
+        if ($result === false || $result->getName() !== 'CompleteMultipartUploadResult') {
+            throw new RuntimeException('S3 не собрал архив из частей' . $this->explain($response));
+        }
     }
 
     public function abortMultipartUpload($key, $uploadId)
@@ -251,7 +258,10 @@ class S3Client
             throw $e;
         }
 
-        fclose($handle);
+        if (!fclose($handle)) {
+            @unlink($target);
+            throw new RuntimeException('Не удалось дописать файл: ' . $target);
+        }
 
         return $target;
     }
@@ -300,21 +310,28 @@ class S3Client
     }
 
     /**
-     * Есть ли объект. Отсутствие — не ошибка, поэтому 404 отделяется от прочих.
+     * Размер и контрольная сумма объекта; null — объекта нет.
+     *
+     * @return array{size: int, sha256: string}|null
      */
-    public function exists($key)
+    public function headObject($key)
     {
         try {
             $this->request('HEAD', $key, [], [], hash('sha256', ''));
-
-            return true;
         } catch (RuntimeException $e) {
             if (strpos($e->getMessage(), 'HTTP 404') !== false) {
-                return false;
+                return null;
             }
             throw $e;
         }
+        $size = $this->responseHeader('content-length');
+        if ($size === '') {
+            throw new RuntimeException('S3 не сообщил размер объекта.');
+        }
+
+        return ['size' => (int) $size, 'sha256' => strtolower($this->responseHeader('x-amz-meta-sha256'))];
     }
+
 
     /**
      * Подписанный запрос.
@@ -333,8 +350,8 @@ class S3Client
         $payloadHash,
         $upload = null,
         $sink = null,
-        callable $checkpoint = null,
-        ProgressInterface $progress = null,
+        ?callable $checkpoint = null,
+        ?ProgressInterface $progress = null,
         $body = null
     ) {
         $credentials = $this->credentials->resolve();
@@ -418,8 +435,8 @@ class S3Client
         array $headers,
         $upload,
         $sink,
-        callable $checkpoint = null,
-        ProgressInterface $progress = null,
+        ?callable $checkpoint = null,
+        ?ProgressInterface $progress = null,
         $body = null
     ) {
         if (!function_exists('curl_init')) {
@@ -562,7 +579,7 @@ class S3Client
         return (int) round($mb * 1048576);
     }
 
-    private function hashFile($path, callable $checkpoint = null)
+    private function hashFile($path, ?callable $checkpoint = null)
     {
         $handle = fopen($path, 'rb');
         if ($handle === false) {

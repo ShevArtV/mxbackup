@@ -36,7 +36,7 @@ final class RunnerProgressTest extends TestCase
         $progress = new RecordingProgress();
         (new BackupRunner($platform, $progress))->run($config, false);
 
-        $expected = ['Сбор файлов', 'Подготовка базы', 'Дамп базы', 'Упаковка архива', 'Контрольная сумма'];
+        $expected = ['Сбор файлов', 'Подготовка базы', 'Дамп базы', 'Упаковка архива', 'Проверка архива', 'Контрольная сумма'];
         self::assertSame($expected, $progress->planned);
         self::assertSame($expected, $progress->stages);
         self::assertSame(1, $progress->advanced['Сбор файлов']);

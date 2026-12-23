@@ -88,7 +88,8 @@ final class BackupRunnerTest extends TestCase
         self::assertTrue($result->isSuccess());
         self::assertDirectoryDoesNotExist($orphanWorkspace);
         self::assertFileDoesNotExist($orphanArchive);
-        $warnings = $result->getReport()['warnings'];
+        self::assertSame('success', $result->getReport()['status']);
+        $warnings = $result->getReport()['notices'];
         self::assertCount(1, $warnings);
         self::assertStringContainsString('.mxbackup-0123456789abcdef', $warnings[0]);
         self::assertStringContainsString('.mxbackup-prod-20260101-000000.part.tar', $warnings[0]);

@@ -36,7 +36,7 @@ final class S3MultipartUploader
     /**
      * @param array<string, string> $headers Уже собранные заголовки объекта (meta, storage-class).
      */
-    public function upload($key, $path, array $headers, callable $checkpoint = null, ProgressInterface $progress = null)
+    public function upload($key, $path, array $headers, ?callable $checkpoint = null, ?ProgressInterface $progress = null)
     {
         $size = filesize($path);
         if ($size === false) {
@@ -86,8 +86,8 @@ final class S3MultipartUploader
         $path,
         $offset,
         $length,
-        callable $checkpoint = null,
-        ProgressInterface $progress = null
+        ?callable $checkpoint = null,
+        ?ProgressInterface $progress = null
     ) {
         $attempt = 0;
         $last = null;

@@ -1,8 +1,10 @@
 <?php
 
+require_once dirname(__DIR__) . '/access.php';
+
 class mxBackupRestoreCreateProcessor extends modProcessor
 {
-    public function checkPermissions() { return $this->modx->hasPermission('mxbackup_restore'); }
+    public function checkPermissions() { return mxBackupAccess::allowed($this->modx, 'mxbackup_restore'); }
 
     public function process()
     {

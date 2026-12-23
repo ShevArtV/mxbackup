@@ -9,6 +9,7 @@ final class RunReport
     private $status = 'running';
     private $warnings = [];
     private $errors = [];
+    private $notices = [];
     private $stats = [];
 
     public function __construct($startedAt)
@@ -19,6 +20,14 @@ final class RunReport
     public function warning($message)
     {
         $this->warnings[] = (string)$message;
+    }
+
+    /**
+     * К сведению: на полноту и доставку копии не влияет, статус не меняет.
+     */
+    public function notice($message)
+    {
+        $this->notices[] = (string)$message;
     }
 
     public function error($message)
@@ -53,6 +62,7 @@ final class RunReport
             'startedon' => $this->startedAt,
             'completedon' => $this->completedAt,
             'warnings' => $this->warnings,
+            'notices' => $this->notices,
             'errors' => $this->errors,
             'stats' => $this->stats,
         ];

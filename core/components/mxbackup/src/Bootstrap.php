@@ -7,6 +7,7 @@ use MxBackup\Core\RestoreRunner;
 use MxBackup\Core\Config\ConfigLoader;
 use MxBackup\Core\Config\ConfigResolver;
 use MxBackup\Core\Config\Defaults;
+use MxBackup\Core\Config\PrivateFiles;
 use MxBackup\Core\Progress\ProgressInterface;
 use MxBackup\Platform\Modx2\Modx2Platform;
 
@@ -42,27 +43,30 @@ final class Bootstrap
             ],
         ];
 
-        $configPath = isset($cli['config_path']) && $cli['config_path'] !== ''
+        $explicit = isset($cli['config_path']) && $cli['config_path'] !== '';
+        $configPath = ConfigLoader::locate($explicit
             ? $cli['config_path']
-            : ($system['config_path'] ?: $platform->getCorePath() . 'config/mxbackup.php');
-        $file = is_file($configPath) ? (new ConfigLoader())->load($configPath) : [];
+            : ($system['config_path'] ?: $platform->getCorePath() . 'config/mxbackup.php'));
+        $file = $explicit || is_file($configPath) ? (new ConfigLoader())->load($configPath) : [];
         unset($cli['config_path']);
 
-        return (new ConfigResolver())->resolve(
-            Defaults::values(),
-            $system,
-            $platform->profiles()->all(),
-            $file,
-            $cli
-        );
+        $store = $platform->profiles()->getStore();
+        $profiles = $platform->profiles()->all();
+        $private = new PrivateFiles($store);
+        $file = $private->complete($file, $configPath);
+
+        $config = (new ConfigResolver())->resolve(Defaults::values(), $system, $profiles, $file, $cli);
+        $config['private_paths'] = $private->paths();
+
+        return $config;
     }
 
-    public static function runner(\modX $modx, ProgressInterface $progress = null)
+    public static function runner(\modX $modx, ?ProgressInterface $progress = null)
     {
         return new BackupRunner(self::platform($modx), $progress);
     }
 
-    public static function restoreRunner(\modX $modx, ProgressInterface $progress = null)
+    public static function restoreRunner(\modX $modx, ?ProgressInterface $progress = null)
     {
         return new RestoreRunner(self::platform($modx), null, $progress);
     }

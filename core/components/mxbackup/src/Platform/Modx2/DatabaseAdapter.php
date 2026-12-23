@@ -3,6 +3,8 @@
 namespace MxBackup\Platform\Modx2;
 
 use MxBackup\Core\Contract\DatabaseAdapterInterface;
+use MxBackup\Core\Database\ColumnInfo;
+use MxBackup\Core\Database\TableReader;
 use RuntimeException;
 
 final class DatabaseAdapter implements DatabaseAdapterInterface
@@ -23,7 +25,7 @@ final class DatabaseAdapter implements DatabaseAdapterInterface
 
     public function listTables()
     {
-        $statement = $this->query("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'");
+        $statement = $this->query("SHOW FULL TABLES WHERE Table_type IN ('BASE TABLE', 'SYSTEM VERSIONED')");
         return array_map('strval', $statement->fetchAll(\PDO::FETCH_COLUMN));
     }
 
@@ -48,18 +50,15 @@ final class DatabaseAdapter implements DatabaseAdapterInterface
 
     public function iterateRows($table, $batchSize)
     {
-        $batchSize = max(1, (int)$batchSize);
-        $offset = 0;
-        do {
-            $statement = $this->query('SELECT * FROM ' . $this->identifier($table) . ' LIMIT ' . $batchSize . ' OFFSET ' . $offset);
-            $count = 0;
-            while ($row = $statement->fetch(\PDO::FETCH_ASSOC)) {
-                $count++;
-                yield $row;
-            }
-            $statement->closeCursor();
-            $offset += $count;
-        } while ($count === $batchSize);
+        return (new TableReader($this))->rows($table, $batchSize);
+    }
+
+    public function select($sql)
+    {
+        $statement = $this->query($sql);
+        $rows = $statement->fetchAll(\PDO::FETCH_ASSOC);
+        $statement->closeCursor();
+        return $rows;
     }
 
     public function quote($value)
@@ -107,7 +106,7 @@ final class DatabaseAdapter implements DatabaseAdapterInterface
     public function isTransactional($table)
     {
         return $this->connection->run(function () use ($table) {
-            $statement = $this->modx->prepare('SHOW TABLE STATUS LIKE ?');
+            $statement = $this->modx->prepare('SHOW TABLE STATUS WHERE Name = ?');
             if (!$statement || !$statement->execute([$table])) {
                 return false;
             }
@@ -143,9 +142,6 @@ final class DatabaseAdapter implements DatabaseAdapterInterface
 
     private function identifier($name)
     {
-        if (!preg_match('/^[a-zA-Z0-9_$]+$/', (string)$name)) {
-            throw new RuntimeException('Недопустимое имя таблицы: ' . $name);
-        }
-        return '`' . $name . '`';
+        return ColumnInfo::identifier($name);
     }
 }

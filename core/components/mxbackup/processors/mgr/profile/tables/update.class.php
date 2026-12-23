@@ -1,7 +1,10 @@
 <?php
+
+require_once dirname(__DIR__, 2) . '/access.php';
+
 class mxBackupProfileTablesUpdateProcessor extends modProcessor
 {
-    public function checkPermissions() { return $this->modx->hasPermission('mxbackup_manage'); }
+    public function checkPermissions() { return mxBackupAccess::allowed($this->modx, 'mxbackup_manage'); }
 
     public function process()
     {

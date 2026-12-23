@@ -3,6 +3,7 @@
 namespace MxBackup\Core\Restore;
 
 use MxBackup\Core\Contract\DatabaseAdapterInterface;
+use MxBackup\Core\Database\SqlSession;
 use MxBackup\Core\Progress\NullProgress;
 use MxBackup\Core\Progress\ProgressInterface;
 use RuntimeException;
@@ -16,116 +17,96 @@ final class DatabaseImporter
         $this->database = $database;
     }
 
-    public function import($sqlPath, ProgressInterface $progress = null)
+    /**
+     * Прочитать дамп вхолостую: об обрыве или постороннем выражении надо
+     * узнать до того, как удалена первая таблица.
+     */
+    public function check($sqlPath)
+    {
+        $this->each($sqlPath, function ($sql) {
+            $this->assertAllowedStatement($sql);
+        });
+    }
+
+    public function import($sqlPath, ?ProgressInterface $progress = null)
     {
         $progress = $progress ?: new NullProgress();
-        $handle = fopen((string)$sqlPath, 'rb');
-        if (!$handle) {
-            throw new RuntimeException('Не удалось открыть database.sql.');
-        }
+        $progress->advance(0, 'проверка дампа');
+        $this->check($sqlPath);
+
         // Считаем прочитанные байты, а не выражения: сколько всего выражений в
         // дампе, известно только после разбора, а размер файла — сразу.
-        $progress->total(filesize((string)$sqlPath) ?: 0);
-        $buffer = '';
+        $progress->total(filesize((string) $sqlPath) ?: 0);
         $statements = 0;
+        $seen = 0;
+        $warnings = [];
+        $legacy = new LegacyInsert();
+        $session = new SqlSession($this->database);
+        $session->enter(['sql_mode' => 'NO_AUTO_VALUE_ON_ZERO', 'foreign_key_checks' => '0']);
         try {
-            while (($chunk = fread($handle, 1048576)) !== false && $chunk !== '') {
-                $buffer .= $chunk;
-                foreach ($this->splitCompleteStatements($buffer) as $statement) {
-                    if (!$this->isIgnorable($statement)) {
-                        $this->assertAllowedStatement($statement);
-                        $this->database->executeRestoreStatement($statement);
-                        $statements++;
+            $this->each($sqlPath, function ($sql, $bytes) use (&$statements, &$seen, &$warnings, $legacy, $progress) {
+                $legacy->remember($sql);
+                try {
+                    $this->database->executeRestoreStatement($legacy->convert($sql));
+                    $statements++;
+                } catch (\Throwable $e) {
+                    if (!$this->isSchemaObject($sql)) {
+                        throw $e;
                     }
+                    // Данные уже на месте, а на создание триггеров и процедур у
+                    // пользователя базы может не быть прав.
+                    $warnings[] = 'Не восстановлен объект базы: ' . $this->excerpt($sql) . ' — ' . $e->getMessage();
                 }
-                $progress->advance(strlen($chunk), number_format($statements, 0, '.', ' ') . ' выражений');
-            }
-            if (!feof($handle)) {
-                throw new RuntimeException('Ошибка чтения database.sql.');
-            }
-            if (trim($this->stripLeadingComments($buffer)) !== '') {
-                throw new RuntimeException('database.sql обрывается до завершения SQL-выражения.');
+                if ($bytes > $seen) {
+                    $progress->advance($bytes - $seen, number_format($statements, 0, '.', ' ') . ' выражений');
+                    $seen = $bytes;
+                }
+            });
+        } finally {
+            $session->leave();
+        }
+        return ['statements' => $statements, 'bytes' => filesize($sqlPath) ?: 0, 'warnings' => $warnings];
+    }
+
+    private function each($path, callable $handler)
+    {
+        $reader = new SqlStatementReader($path);
+        try {
+            while (($sql = $reader->next()) !== null) {
+                $handler($sql, $reader->getBytes());
             }
         } finally {
-            fclose($handle);
+            $reader->close();
         }
-        return ['statements' => $statements, 'bytes' => filesize($sqlPath) ?: 0];
     }
 
-    private function splitCompleteStatements(&$buffer)
+    private function isSchemaObject($sql)
     {
-        $result = [];
-        $length = strlen($buffer);
-        $quote = null;
-        $lineComment = false;
-        $blockComment = false;
-        $escaped = false;
-        $start = 0;
-        for ($i = 0; $i < $length; $i++) {
-            $char = $buffer[$i];
-            $next = $i + 1 < $length ? $buffer[$i + 1] : '';
-            if ($lineComment) {
-                if ($char === "\n") $lineComment = false;
-                continue;
-            }
-            if ($blockComment) {
-                if ($char === '*' && $next === '/') { $blockComment = false; $i++; }
-                continue;
-            }
-            if ($quote !== null) {
-                if ($escaped) { $escaped = false; continue; }
-                if ($char === '\\' && $quote !== '`') { $escaped = true; continue; }
-                if ($char === $quote) {
-                    if ($next === $quote && $quote !== '`') { $i++; continue; }
-                    $quote = null;
-                }
-                continue;
-            }
-            if (($char === '-' && $next === '-' && ($i + 2 >= $length || ctype_space($buffer[$i + 2]))) || $char === '#') {
-                $lineComment = true;
-                if ($char === '-') $i++;
-                continue;
-            }
-            if ($char === '/' && $next === '*') { $blockComment = true; $i++; continue; }
-            if ($char === "'" || $char === '"' || $char === '`') { $quote = $char; continue; }
-            if ($char === ';') {
-                $result[] = substr($buffer, $start, $i - $start + 1);
-                $start = $i + 1;
-            }
-        }
-        $buffer = substr($buffer, $start);
-        return $result;
+        return (bool) preg_match('/^(?:DROP|CREATE)\s+(?!TABLE\b)/i', $sql);
     }
 
-    private function isIgnorable($statement)
+    private function assertAllowedStatement($sql)
     {
-        return trim($this->stripLeadingComments($statement), " \t\r\n;") === '';
-    }
-
-    private function stripLeadingComments($sql)
-    {
-        do {
-            $before = $sql;
-            $sql = preg_replace('/^\s*(?:--[^\r\n]*(?:\r?\n|$)|#[^\r\n]*(?:\r?\n|$)|\/\*.*?\*\/)/s', '', $sql);
-        } while ($sql !== $before);
-        return $sql;
-    }
-
-    private function assertAllowedStatement($statement)
-    {
-        $sql = ltrim($this->stripLeadingComments($statement));
-        $identifier = '`[a-zA-Z0-9_$]+`';
+        $identifier = '`(?:[^`]|``)+`';
         $allowed = [
-            '/^SET\s+NAMES\s+utf8mb4\s*;/i',
-            '/^SET\s+FOREIGN_KEY_CHECKS\s*=\s*[01]\s*;/i',
-            '/^DROP\s+TABLE\s+IF\s+EXISTS\s+' . $identifier . '\s*;/i',
+            '/^SET\s+NAMES\s+utf8mb4$/i',
+            '/^SET\s+FOREIGN_KEY_CHECKS\s*=\s*[01]$/i',
+            '/^SET\s+SQL_MODE\s*=\s*\'[A-Z0-9_,]*\'$/i',
+            '~^SET\s+TIME_ZONE\s*=\s*\'[A-Z0-9_+:/-]+\'$~i',
+            '/^DROP\s+(?:TABLE|VIEW|TRIGGER|FUNCTION|PROCEDURE|EVENT)\s+IF\s+EXISTS\s+' . $identifier . '$/i',
             '/^CREATE\s+TABLE\s+' . $identifier . '\s*\(/i',
+            '/^CREATE\s+(?:ALGORITHM\s*=\s*\w+\s+)?(?:SQL\s+SECURITY\s+\w+\s+)?VIEW\s+' . $identifier . '/i',
+            '/^CREATE\s+(?:AGGREGATE\s+)?(?:TRIGGER|FUNCTION|PROCEDURE|EVENT)\s+' . $identifier . '/i',
             '/^INSERT\s+INTO\s+' . $identifier . '\s*\(/i',
         ];
         foreach ($allowed as $pattern) {
             if (preg_match($pattern, $sql)) return;
         }
-        throw new RuntimeException('database.sql содержит выражение, которое mxBackup не создаёт: '
-            . substr(preg_replace('/\s+/', ' ', $sql), 0, 80));
+        throw new RuntimeException('database.sql содержит выражение, которое mxBackup не создаёт: ' . $this->excerpt($sql));
+    }
+
+    private function excerpt($sql)
+    {
+        return substr(preg_replace('/\s+/', ' ', substr($sql, 0, 400)), 0, 80);
     }
 }

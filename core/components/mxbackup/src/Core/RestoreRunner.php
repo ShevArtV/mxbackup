@@ -10,10 +10,13 @@ use MxBackup\Core\Progress\NullProgress;
 use MxBackup\Core\Progress\ProgressInterface;
 use MxBackup\Core\Report\RunReport;
 use MxBackup\Core\Restore\ArchiveReader;
+use MxBackup\Core\Database\SchemaObjects;
 use MxBackup\Core\Restore\DatabaseImporter;
 use MxBackup\Core\Restore\FileRestorer;
+use MxBackup\Core\Storage\ArchiveName;
 use MxBackup\Core\Storage\LocalStorage;
-use MxBackup\Core\Storage\PathValidator;
+use MxBackup\Core\Storage\RetentionPolicy;
+use MxBackup\Core\Storage\StoragePathResolver;
 use MxBackup\Core\Storage\RunLock;
 use RuntimeException;
 
@@ -26,7 +29,7 @@ final class RestoreRunner
     private $safetyBackup;
     private $progress;
 
-    public function __construct(PlatformInterface $platform, callable $safetyBackup = null, ProgressInterface $progress = null)
+    public function __construct(PlatformInterface $platform, ?callable $safetyBackup = null, ?ProgressInterface $progress = null)
     {
         $this->platform = $platform;
         $this->reader = new ArchiveReader();
@@ -75,6 +78,7 @@ final class RestoreRunner
         $report = new RunReport($started);
         $workspace = null;
         $safetyArchive = null;
+        $applied = false;
         $siteRoot = realpath($this->platform->getSiteRoot());
         if ($siteRoot === false) {
             throw new RuntimeException('Корень сайта не существует.');
@@ -82,7 +86,7 @@ final class RestoreRunner
 
         try {
             $this->progress->plan($this->planStages($scope));
-            $storagePath = $this->resolveStoragePath($safetyConfig, $siteRoot);
+            $storagePath = (new StoragePathResolver())->resolve($safetyConfig, $siteRoot);
             $workspace = $this->storage->createWorkspace($storagePath);
             $this->progress->stage('Распаковка архива');
             $info = $this->reader->extract($archivePath, $workspace, $password, $this->progress);
@@ -99,7 +103,8 @@ final class RestoreRunner
             // хранения. Он чистит осиротевшие временные артефакты, поэтому наш
             // рабочий каталог с уже распакованным архивом передаётся как
             // защищённый — иначе restore потеряет данные, которые восстанавливает.
-            $safetyConfig['preserve_paths'] = [$workspace];
+            // Исходный архив защищён от ротации тем же списком.
+            $safetyConfig['preserve_paths'] = [$workspace, $archivePath];
             // Распаковка большого архива занимает минуты, за которые сервер
             // базы успевает закрыть простаивающее соединение. Дальше идёт
             // страховочный backup, а он начинается с записи в историю —
@@ -107,6 +112,9 @@ final class RestoreRunner
             $this->platform->database()->keepAlive();
             $this->progress->stage('Страховочная копия');
             $safetyArchive = $this->createSafetyBackup($safetyConfig);
+            if (ArchiveName::isPartial(basename($safetyArchive))) {
+                $report->warning('Страховочная копия неполная: часть файлов или объектов базы в неё не попала.');
+            }
             $report->set('operation', 'restore');
             $report->set('scope', $scope);
             $report->set('source_archive', $info['archive_name']);
@@ -125,7 +133,7 @@ final class RestoreRunner
             // $workspace создан до блокировки — исключаем его из уборки.
             $orphans = $this->storage->purgeOrphans($storagePath, [$workspace]);
             if ($orphans) {
-                $report->warning('Удалены незавершённые артефакты прошлого запуска: ' . implode(', ', $orphans));
+                $report->notice('Удалены незавершённые артефакты прошлого запуска: ' . implode(', ', $orphans));
             }
 
             $this->platform->log('warning', 'Запуск восстановления из резервной копии.', [
@@ -135,6 +143,12 @@ final class RestoreRunner
                 'safety_backup' => $safetyArchive,
             ]);
 
+            $importer = new DatabaseImporter($this->platform->database());
+            if ($scope === 'all' || $scope === 'database') {
+                // Негодный дамп должен обнаружиться до замены первого файла.
+                $importer->check($info['database_path']);
+            }
+            $applied = true;
             if ($scope === 'all' || $scope === 'files') {
                 $this->progress->stage('Восстановление файлов');
                 $report->set('restored_files', (new FileRestorer())->restore($info['site_path'], $siteRoot, $this->progress));
@@ -143,9 +157,22 @@ final class RestoreRunner
                 // Раскладка файлов сайта — снова долгий простой перед потоком SQL.
                 $this->platform->database()->keepAlive();
                 $this->progress->stage('Импорт базы');
-                $report->set('restored_database', (new DatabaseImporter($this->platform->database()))
-                    ->import($info['database_path'], $this->progress));
+                $objects = new SchemaObjects($this->platform->database());
+                $triggers = $objects->triggerNames();
+                $imported = $importer->import($info['database_path'], $this->progress);
+                // Триггер исчезает вместе с заменённой таблицей, а копии прежних
+                // версий триггеров не содержат.
+                $lost = array_diff($triggers, $objects->triggerNames());
+                if ($lost) {
+                    $report->warning('В архиве нет триггеров, которые были в базе; они остались только в страховочной копии: '
+                        . implode(', ', $lost));
+                }
+                foreach ($imported['warnings'] as $warning) {
+                    $report->warning($warning);
+                }
+                $report->set('restored_database', $imported);
             }
+            $this->rotateSafetyBackups($config, $storagePath, [$safetyArchive, $archivePath]);
             $report->complete($this->platform->now());
             $this->saveHistory($info, $report->toArray(), $started);
             $this->platform->log('warning', 'Восстановление завершено.', [
@@ -155,6 +182,15 @@ final class RestoreRunner
             ]);
             return new RestoreResult(true, $report->toArray());
         } catch (\Throwable $e) {
+            if ($applied) {
+                $e = new RuntimeException($e->getMessage() . ' ' . $this->rollback(
+                    $safetyArchive,
+                    $this->safetyPassword($safetyConfig),
+                    $scope,
+                    $siteRoot,
+                    $workspace
+                ), 0, $e);
+            }
             $report->error($e->getMessage());
             $report->complete($this->platform->now());
             $this->platform->log('error', 'Ошибка восстановления: ' . $e->getMessage(), [
@@ -194,6 +230,9 @@ final class RestoreRunner
         $safetyConfig = $config;
         $safetyConfig['mail'] = ['enabled' => false, 'to' => '', 'max_attachment_mb' => 0];
         $safetyConfig['retention'] = ['days' => 0, 'count' => 0];
+        // Нужна здесь и сейчас, на этой машине: выгрузка только отложила бы
+        // восстановление и могла бы его сорвать.
+        $safetyConfig['profile']['remote'] = ['driver' => 'none'];
         if ($this->safetyBackup) {
             $path = call_user_func($this->safetyBackup, $safetyConfig);
         } else {
@@ -227,15 +266,57 @@ final class RestoreRunner
         return $safetyConfig;
     }
 
-    private function resolveStoragePath(array $config, $siteRoot)
+    private function safetyPassword(array $config)
     {
-        $profile = isset($config['profile']) && is_array($config['profile']) ? $config['profile'] : [];
-        $path = trim((string)(isset($profile['storage_path']) ? $profile['storage_path'] : $config['storage_path']));
-        if ($path === '') $path = dirname($siteRoot) . DIRECTORY_SEPARATOR . 'backups';
-        $validator = new PathValidator();
-        $path = $validator->validateCandidate($path, $siteRoot, !empty($config['allow_web_storage']));
-        $this->storage->ensureDirectory($path);
-        return $validator->validate($path, $siteRoot, !empty($config['allow_web_storage']));
+        $encryption = isset($config['profile']['encryption']) ? $config['profile']['encryption'] : [];
+
+        return !empty($encryption['enabled']) ? (string) $encryption['password'] : null;
+    }
+
+    /**
+     * Вернуть сайт в состояние до восстановления.
+     *
+     * @return string Что получилось — для сообщения об ошибке.
+     */
+    private function rollback($safetyArchive, $password, $scope, $siteRoot, $workspace)
+    {
+        $name = basename($safetyArchive);
+        try {
+            $this->progress->stage('Возврат к страховочной копии');
+            $target = $workspace . DIRECTORY_SEPARATOR . 'rollback';
+            if (!mkdir($target, 0700)) {
+                throw new RuntimeException('не создан рабочий каталог');
+            }
+            $info = $this->reader->extract($safetyArchive, $target, $password);
+            if ($scope === 'all' || $scope === 'files') {
+                (new FileRestorer())->restore($info['site_path'], $siteRoot, new NullProgress());
+            }
+            if ($scope === 'all' || $scope === 'database') {
+                $this->platform->database()->keepAlive();
+                (new DatabaseImporter($this->platform->database()))->import($info['database_path']);
+            }
+
+            return 'Сайт возвращён к состоянию до восстановления из страховочной копии ' . $name . '.';
+        } catch (\Throwable $e) {
+            return 'Вернуть прежнее состояние автоматически не удалось (' . $e->getMessage()
+                . '). Восстановите сайт из страховочной копии ' . $name . '.';
+        }
+    }
+
+    /**
+     * Страховочные копии своей плановой ротации не имеют: их чистит следующее
+     * успешное восстановление.
+     */
+    private function rotateSafetyBackups(array $config, $storagePath, array $protected)
+    {
+        (new RetentionPolicy())->cleanup(
+            $storagePath,
+            'pre-restore',
+            isset($config['retention']['days']) ? (int) $config['retention']['days'] : 30,
+            isset($config['retention']['count']) ? (int) $config['retention']['count'] : 10,
+            $this->platform->now(),
+            $protected
+        );
     }
 
     private function assertCompatible(array $info)

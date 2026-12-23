@@ -3,89 +3,132 @@
 namespace MxBackup\Core\Database;
 
 use MxBackup\Core\Contract\DatabaseAdapterInterface;
+use MxBackup\Core\Files\OutputFile;
 use MxBackup\Core\Masking\Masker;
 use MxBackup\Core\Progress\NullProgress;
 use MxBackup\Core\Progress\ProgressInterface;
-use RuntimeException;
 
 final class DatabaseDumper
 {
+    // Без NO_AUTO_VALUE_ON_ZERO строка с id = 0 при вставке получила бы новый номер.
+    const HEADER = "SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\nSET SQL_MODE='NO_AUTO_VALUE_ON_ZERO';\nSET TIME_ZONE='+00:00';\n\n";
+
     private $database;
     private $masker;
+    private $objects;
 
-    public function __construct(DatabaseAdapterInterface $database, Masker $masker = null)
+    public function __construct(DatabaseAdapterInterface $database, ?Masker $masker = null, ?SchemaObjects $objects = null)
     {
         $this->database = $database;
         $this->masker = $masker;
+        $this->objects = $objects;
     }
 
-    public function dump($path, array $tables, $batchSize = 500, callable $checkpoint = null, ProgressInterface $progress = null)
+    public function dump($path, array $tables, $batchSize = 500, ?callable $checkpoint = null, ?ProgressInterface $progress = null)
     {
         $progress = $progress ?: new NullProgress();
-        $handle = fopen($path, 'wb');
-        if (!$handle) {
-            throw new RuntimeException('Не удалось открыть SQL dump: ' . $path);
-        }
-        $report = ['tables' => [], 'rows' => 0, 'warnings' => []];
-        fwrite($handle, "SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\n\n");
+        $checkpoint = $checkpoint ?: static function () {
+        };
+        $report = ['tables' => [], 'rows' => 0, 'objects' => [], 'warnings' => [], 'notices' => []];
+        $file = new OutputFile($path);
+        $session = new SqlSession($this->database);
         $snapshot = false;
         try {
+            $file->write(self::HEADER);
             $this->database->beginConsistentSnapshot();
             $snapshot = true;
+            $session->enter(['sql_mode' => '', 'time_zone' => '+00:00']);
+            $plain = [];
             foreach ($tables as $table) {
-                if ($checkpoint) $checkpoint();
+                $checkpoint();
                 $progress->advance(0, $table);
-                $meta = $this->database->describeTable($table);
-                if ($this->masker) {
-                    $this->masker->validateTable($table, $meta);
+                $report['tables'][$table] = $this->dumpTable($file, $table, $batchSize, $checkpoint);
+                $report['rows'] += $report['tables'][$table]['rows'];
+                if (!$report['tables'][$table]['transactional']) {
+                    $plain[] = $table;
                 }
-                $create = $this->database->getCreateTableSql($table);
-                fwrite($handle, '-- Table ' . $table . "\nDROP TABLE IF EXISTS `" . str_replace('`', '``', $table) . "`;\n" . $create . ";\n");
-
-                $transactional = $this->database->isTransactional($table);
-                if (!$transactional) {
-                    $report['warnings'][] = 'Таблица ' . $table . ' не поддерживает consistent snapshot.';
-                }
-                $rows = 0;
-                $truncated = $this->masker && $this->masker->shouldTruncate($table);
-                if (!$truncated) {
-                    foreach ($this->database->iterateRows($table, $batchSize) as $row) {
-                        if ($checkpoint) $checkpoint();
-                        if ($this->masker) {
-                            $row = $this->masker->maskRow($table, $row, $meta);
-                        }
-                        $columns = array_map([$this, 'identifier'], array_keys($row));
-                        $values = [];
-                        foreach ($row as $value) {
-                            $values[] = $this->database->quote($value);
-                        }
-                        fwrite($handle, 'INSERT INTO ' . $this->identifier($table) . ' (' . implode(',', $columns) . ') VALUES (' . implode(',', $values) . ");\n");
-                        $rows++;
-                    }
-                }
-                fwrite($handle, "\n");
-                $report['tables'][$table] = ['rows' => $rows, 'truncated' => $truncated, 'transactional' => $transactional];
-                $report['rows'] += $rows;
                 $progress->advance(1, $table);
             }
-            $this->database->finishConsistentSnapshot(true);
+            if ($plain) {
+                $report['notices'][] = 'Таблицы без транзакций скопированы не на один момент времени: ' . implode(', ', $plain);
+            }
+            if ($this->objects) {
+                foreach ($this->objects->collect($tables) as $object) {
+                    $checkpoint();
+                    $this->dumpObject($file, $object);
+                    $report['objects'][] = strtolower($object['type']) . ' ' . $object['name'];
+                }
+                $report['warnings'] = array_merge($report['warnings'], $this->objects->getWarnings());
+            }
+            $file->write("SET FOREIGN_KEY_CHECKS=1;\n");
+            $session->leave();
             $snapshot = false;
-            fwrite($handle, "SET FOREIGN_KEY_CHECKS=1;\n");
+            $this->database->finishConsistentSnapshot(true);
         } catch (\Throwable $e) {
             if ($snapshot) {
+                $session->leave();
                 $this->database->finishConsistentSnapshot(false);
             }
-            fclose($handle);
             throw $e;
+        } finally {
+            $file->close();
         }
-        fclose($handle);
         $report['size'] = filesize($path) ?: 0;
         $report['checksum'] = hash_file('sha256', $path);
         return $report;
     }
 
-    private function identifier($name)
+    private function dumpTable(OutputFile $file, $table, $batchSize, callable $checkpoint)
     {
-        return '`' . str_replace('`', '``', $name) . '`';
+        $meta = $this->database->describeTable($table);
+        if ($this->masker) {
+            $this->masker->validateTable($table, $meta);
+        }
+        $id = ColumnInfo::identifier($table);
+        $file->write($this->comment('Table ' . $table) . 'DROP TABLE IF EXISTS ' . $id . ";\n"
+            . $this->database->getCreateTableSql($table) . ";\n");
+        $rows = 0;
+        $truncated = $this->masker && $this->masker->shouldTruncate($table);
+        $quote = [$this->database, 'quote'];
+        if (!$truncated) {
+            foreach ($this->database->iterateRows($table, $batchSize) as $row) {
+                $checkpoint();
+                if ($this->masker) {
+                    $row = $this->masker->maskRow($table, $row, $meta);
+                }
+                $values = [];
+                foreach ($row as $column => $value) {
+                    $values[ColumnInfo::identifier($column)] = ColumnInfo::literal(
+                        $value,
+                        isset($meta[$column]) ? $meta[$column] : [],
+                        $quote
+                    );
+                }
+                $file->write('INSERT INTO ' . $id . ' (' . implode(',', array_keys($values)) . ') VALUES (' . implode(',', $values) . ");\n");
+                $rows++;
+            }
+        }
+        $file->write("\n");
+        return ['rows' => $rows, 'truncated' => $truncated, 'transactional' => $this->database->isTransactional($table)];
+    }
+
+    /** DELIMITER понимает и клиент mysql: дамп можно залить руками. */
+    private function dumpObject(OutputFile $file, array $object)
+    {
+        $delimiter = '$$';
+        while (strpos($object['sql'], $delimiter) !== false) {
+            $delimiter .= '$';
+        }
+        $zone = $object['time_zone'] !== '' ? $object['time_zone'] : '+00:00';
+        $file->write($this->comment($object['type'] . ' ' . $object['name'])
+            . "SET SQL_MODE='" . preg_replace('/[^A-Z0-9_,]/i', '', $object['sql_mode']) . "';\n"
+            . "SET TIME_ZONE='" . preg_replace('~[^A-Z0-9_+:/-]~i', '', $zone) . "';\n"
+            . 'DROP ' . $object['type'] . ' IF EXISTS ' . ColumnInfo::identifier($object['name']) . ";\n"
+            . 'DELIMITER ' . $delimiter . "\n" . $object['sql'] . "\n" . $delimiter . "\nDELIMITER ;\n\n");
+    }
+
+    private function comment($text)
+    {
+        return '-- ' . preg_replace('/[\r\n]+/', ' ', $text) . "\n";
     }
 }

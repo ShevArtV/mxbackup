@@ -32,7 +32,7 @@ interface RemoteStorageInterface
      * @param ProgressInterface|null $progress Тикает отправленными байтами.
      * @return string Полный адрес объекта в хранилище.
      */
-    public function upload($path, $name, array $metadata = [], callable $checkpoint = null, ProgressInterface $progress = null);
+    public function upload($path, $name, array $metadata = [], ?callable $checkpoint = null, ?ProgressInterface $progress = null);
 
     /**
      * Скачать архив в локальный файл.
@@ -40,6 +40,14 @@ interface RemoteStorageInterface
      * @return string Путь к скачанному файлу.
      */
     public function download($name, $target);
+
+    /**
+     * Что на самом деле лежит в хранилище под этим именем.
+     *
+     * @return array{size: int, sha256: string}|null null — объекта нет;
+     *         sha256 пуст, если хранилище его не сообщает.
+     */
+    public function stat($name);
 
     /**
      * Архивы в хранилище, новые первыми.

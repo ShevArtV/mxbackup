@@ -1,12 +1,14 @@
 <?php
 
+require_once dirname(__DIR__) . '/access.php';
+
 require_once dirname(__DIR__) . '/profile/store.php';
 
 class mxBackupRuleGetListProcessor extends modProcessor
 {
     public function checkPermissions()
     {
-        return $this->modx->hasPermission('mxbackup_view');
+        return mxBackupAccess::allowed($this->modx, 'mxbackup_view');
     }
 
     public function process()

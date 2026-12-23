@@ -1,0 +1,28 @@
+{
+    "storage_path": "/home/site/backups",
+    "default_profile": "prod",
+    "profiles": {
+        "prod": {
+            "mode": "prod",
+            "format": "tar.gz",
+            "storage_path": "/home/site/backups/prod",
+            "files": {
+                "include": ["*"],
+                "exclude": ["core/cache/", "core/packages/", "assets/cache/"]
+            },
+            "database": {
+                "include_tables": ["*"],
+                "exclude_tables": []
+            }
+        },
+        "dev": {
+            "mode": "dev",
+            "format": "zip",
+            "storage_path": "/home/site/backups/dev",
+            "masking": {
+                "standard": true,
+                "rules": []
+            }
+        }
+    }
+}

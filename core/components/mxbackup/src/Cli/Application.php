@@ -3,11 +3,11 @@
 namespace MxBackup\Cli;
 
 use MxBackup\Bootstrap;
+use MxBackup\Core\BackupRunner;
 use MxBackup\Core\BackupEstimator;
 use MxBackup\Core\Config\ConfigValidator;
 use MxBackup\Core\Progress\NullProgress;
-use MxBackup\Core\Storage\LocalStorage;
-use MxBackup\Core\Storage\PathValidator;
+use MxBackup\Core\Storage\StoragePathResolver;
 use MxBackup\Core\Storage\Remote\RemoteStorageFactory;
 use MxBackup\Core\Storage\RetentionPolicy;
 use Throwable;
@@ -15,6 +15,17 @@ use Throwable;
 final class Application
 {
     private $modx;
+
+    /** Коды возврата: по ним внешний мониторинг судит о прогоне. */
+    const EXIT_OK = 0;
+    const EXIT_ERROR = 1;
+    const EXIT_USAGE = 2;
+    const EXIT_WARNING = 3;
+
+    const OPTIONS = [
+        'profile', 'storage-path', 'config', 'format', 'mail-to', 'no-mail', 'dry-run', 'no-progress', 'verbose',
+        'archive', 'from-remote', 'write', 'scope', 'checksum', 'confirm', 'password-file', 'id', 'modx-root', 'help',
+    ];
 
     public function __construct(\modX $modx)
     {
@@ -31,10 +42,14 @@ final class Application
         }
 
         try {
-            if ($command === 'help' || in_array($command, ['-h', '--help'], true)) {
+            if (in_array($command, ['help', '-h', '--help'], true) || !empty($options['help']) || in_array('-h', $argv, true)) {
                 $this->help();
                 return 0;
             }
+            foreach (array_diff(array_keys($options), self::OPTIONS) as $unknown) {
+                fwrite(STDERR, 'Неизвестный параметр не учтён: --' . $unknown . PHP_EOL);
+            }
+
             $config = Bootstrap::config($this->modx, $this->toConfig($options));
             if ($command === 'list-profiles') {
                 foreach ($config['profiles'] as $name => $profile) {
@@ -81,7 +96,7 @@ final class Application
                     'archive' => $result->getArchivePath(),
                     'report' => $result->getReport(),
                 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . PHP_EOL;
-                return $result->isSuccess() ? 0 : 1;
+                return $this->exitCode($result->getReport());
             }
             fwrite(STDERR, 'Неизвестная команда: ' . $command . PHP_EOL);
             $this->help();
@@ -90,6 +105,19 @@ final class Application
             fwrite(STDERR, '[mxBackup] ' . $e->getMessage() . PHP_EOL);
             return 1;
         }
+    }
+
+    /**
+     * Ноль — только полный успех: копия цела, полна и доставлена всюду, куда
+     * настроена доставка.
+     */
+    private function exitCode(array $report)
+    {
+        if ($report['status'] === 'success') {
+            return self::EXIT_OK;
+        }
+
+        return $report['status'] === 'warning' ? self::EXIT_WARNING : self::EXIT_ERROR;
     }
 
     private function validate(array $config)
@@ -102,9 +130,7 @@ final class Application
         try {
             $platform = Bootstrap::platform($this->modx);
             $root = realpath($platform->getSiteRoot());
-            $path = isset($profile['storage_path']) && $profile['storage_path'] !== '' ? $profile['storage_path'] : $config['storage_path'];
-            if ($path === '') $path = dirname($root) . DIRECTORY_SEPARATOR . 'backups';
-            (new PathValidator())->validateCandidate($path, $root, !empty($config['allow_web_storage']));
+            (new StoragePathResolver())->resolve($config, $root, false);
         } catch (Throwable $e) {
             $errors[] = 'Каталог хранения: ' . $e->getMessage();
         }
@@ -125,14 +151,14 @@ final class Application
     private function cleanup(array $config)
     {
         $root = realpath(Bootstrap::platform($this->modx)->getSiteRoot());
-        $path = isset($config['profile']['storage_path']) && $config['profile']['storage_path'] !== ''
-            ? $config['profile']['storage_path'] : $config['storage_path'];
-        if ($path === '') $path = dirname($root) . DIRECTORY_SEPARATOR . 'backups';
-        $path = (new PathValidator())->validateCandidate($path, $root, !empty($config['allow_web_storage']));
-        (new LocalStorage())->ensureDirectory($path);
-        $path = (new PathValidator())->validate($path, $root, !empty($config['allow_web_storage']));
-        $deleted = (new RetentionPolicy())->cleanup($path, $config['retention']['days'], $config['retention']['count']);
-        echo json_encode(['deleted' => $deleted], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL;
+        $path = (new StoragePathResolver())->resolve($config, $root);
+        $deleted = (new RetentionPolicy())->cleanup(
+            $path,
+            $config['profile']['name'],
+            $config['retention']['days'],
+            $config['retention']['count']
+        );
+        echo json_encode(['profile' => $config['profile']['name'], 'deleted' => array_map('basename', $deleted)], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL;
         return 0;
     }
 
@@ -263,7 +289,7 @@ final class Application
             'success' => $result->isSuccess(),
             'report' => $result->getReport(),
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . PHP_EOL;
-        return $result->isSuccess() ? 0 : 1;
+        return $this->exitCode($result->getReport());
     }
 
     /**
@@ -283,15 +309,7 @@ final class Application
         }
 
         $root = realpath(Bootstrap::platform($this->modx)->getSiteRoot());
-        $path = isset($config['profile']['storage_path']) && $config['profile']['storage_path'] !== ''
-            ? $config['profile']['storage_path']
-            : $config['storage_path'];
-        if ($path === '') {
-            $path = dirname($root) . DIRECTORY_SEPARATOR . 'backups';
-        }
-        $path = (new PathValidator())->validateCandidate($path, $root, !empty($config['allow_web_storage']));
-        (new LocalStorage())->ensureDirectory($path);
-
+        $path = (new StoragePathResolver())->resolve($config, $root);
         $target = rtrim($path, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . basename($name);
         if (is_file($target)) {
             throw new \RuntimeException(
@@ -391,8 +409,8 @@ final class Application
 
     private function help()
     {
+        echo 'mxBackup ' . BackupRunner::VERSION . PHP_EOL;
         echo <<<'TXT'
-mxBackup 1.7.0-rc
 
 Usage:
   mxbackup.php backup --profile=prod [options]
@@ -410,7 +428,7 @@ Usage:
 Options:
   --profile=NAME
   --storage-path=/absolute/path
-  --config=/absolute/path/mxbackup.php
+  --config=/absolute/path/mxbackup.json
   --format=tar.gz|zip
   --mail-to=user@example.test
   --no-mail
@@ -424,6 +442,12 @@ Options:
   --checksum=EXPECTED_SHA256
   --confirm=TOKEN
   --password-file=/absolute/path/password.txt
+
+Exit codes:
+  0  success: the archive is verified, complete and delivered
+  1  error: no backup was made or the restore failed
+  2  wrong usage or confirmation is required
+  3  warning: the archive is readable but incomplete, not uploaded or not mailed
 
 Password may also be provided via MXBACKUP_ARCHIVE_PASSWORD. It is never printed.
 

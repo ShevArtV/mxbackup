@@ -2,12 +2,15 @@
 
 namespace MxBackup\Core;
 
+use MxBackup\Core\Archive\ArchiveVerifier;
 use MxBackup\Core\Archive\ArchiveWriter;
 use MxBackup\Core\Config\ConfigValidator;
 use MxBackup\Core\Control\BackupCancelledException;
 use MxBackup\Core\Control\CancellationToken;
 use MxBackup\Core\Contract\PlatformInterface;
 use MxBackup\Core\Database\DatabaseDumper;
+use MxBackup\Core\Database\SchemaObjects;
+use MxBackup\Core\Files\OutputFile;
 use MxBackup\Core\Database\TableSelector;
 use MxBackup\Core\Delivery\MailDelivery;
 use MxBackup\Core\Files\FileCollector;
@@ -20,10 +23,12 @@ use MxBackup\Core\Progress\ProgressInterface;
 use MxBackup\Core\Report\ManifestBuilder;
 use MxBackup\Core\Report\RunReport;
 use MxBackup\Core\Storage\LocalStorage;
-use MxBackup\Core\Storage\PathValidator;
 use MxBackup\Core\Storage\Remote\RemoteStorageFactory;
+use MxBackup\Core\Storage\ArchiveName;
+use MxBackup\Core\Storage\RemoteDelivery;
 use MxBackup\Core\Storage\RemoteRetentionPolicy;
 use MxBackup\Core\Storage\RetentionPolicy;
+use MxBackup\Core\Storage\StoragePathResolver;
 use MxBackup\Core\Storage\RunLock;
 use RuntimeException;
 
@@ -36,15 +41,13 @@ class BackupRunner
 
     private $platform;
     private $storage;
-    private $validator;
     private $lock;
     private $progress;
 
-    public function __construct(PlatformInterface $platform, ProgressInterface $progress = null)
+    public function __construct(PlatformInterface $platform, ?ProgressInterface $progress = null)
     {
         $this->platform = $platform;
         $this->storage = new LocalStorage();
-        $this->validator = new PathValidator();
         $this->lock = new RunLock();
         // По умолчанию прогона не видно: индикация нужна человеку у терминала, а
         // в manager и cron она только мусорит в вывод.
@@ -75,13 +78,7 @@ class BackupRunner
             if (!$siteRoot) {
                 throw new RuntimeException('Корень сайта не существует.');
             }
-            $storagePath = trim((string)(isset($profile['storage_path']) ? $profile['storage_path'] : $config['storage_path']));
-            if ($storagePath === '') {
-                $storagePath = dirname($siteRoot) . DIRECTORY_SEPARATOR . 'backups';
-            }
-            $storagePath = $this->validator->validateCandidate($storagePath, $siteRoot, !empty($config['allow_web_storage']));
-            $this->storage->ensureDirectory($storagePath);
-            $storagePath = $this->validator->validate($storagePath, $siteRoot, !empty($config['allow_web_storage']));
+            $storagePath = (new StoragePathResolver())->resolve($config, $siteRoot);
             $this->lock->acquire($storagePath, isset($config['lock_ttl_minutes']) ? $config['lock_ttl_minutes'] : 720);
 
             // Под блокировкой живых временных артефактов быть не может, значит
@@ -94,7 +91,7 @@ class BackupRunner
                 : [];
             $orphans = $this->storage->purgeOrphans($storagePath, $preserve);
             if ($orphans) {
-                $report->warning('Удалены незавершённые артефакты прошлого запуска: ' . implode(', ', $orphans));
+                $report->notice('Удалены незавершённые артефакты прошлого запуска: ' . implode(', ', $orphans));
                 $this->platform->log('warning', 'Удалены незавершённые артефакты прошлого запуска.', [
                     'profile' => $profileName,
                     'artifacts' => $orphans,
@@ -130,8 +127,13 @@ class BackupRunner
             ]);
 
             $fileExcludes = $profile['files']['exclude'];
-            if (strpos($storagePath . DIRECTORY_SEPARATOR, $siteRoot . DIRECTORY_SEPARATOR) === 0) {
-                $fileExcludes[] = str_replace(DIRECTORY_SEPARATOR, '/', ltrim(substr($storagePath, strlen($siteRoot)), DIRECTORY_SEPARATOR)) . '/';
+            $private = isset($config['private_paths']) ? $config['private_paths'] : [];
+            foreach (array_merge([$storagePath], $private) as $path) {
+                $path = realpath($path) ?: $path;
+                if (strpos($path . DIRECTORY_SEPARATOR, $siteRoot . DIRECTORY_SEPARATOR) === 0) {
+                    $relative = ltrim(substr($path, strlen($siteRoot)), DIRECTORY_SEPARATOR);
+                    $fileExcludes[] = str_replace(DIRECTORY_SEPARATOR, '/', $relative) . (is_file($path) ? '' : '/');
+                }
             }
             $this->progress->plan($this->planStages($profile, $dryRun));
 
@@ -148,7 +150,9 @@ class BackupRunner
                 $fileBytes += $file['size'];
                 $this->progress->advance(1, isset($file['relative']) ? $file['relative'] : null);
             }
-            foreach ($collector->getWarnings() as $warning) {
+            // Копия неполна, если хоть что-то из запрошенного в неё не попало.
+            $incomplete = $collector->getWarnings();
+            foreach ($incomplete as $warning) {
                 $report->warning($warning);
             }
             $report->set('files', count($files));
@@ -225,7 +229,12 @@ class BackupRunner
             $workspace = $this->storage->createWorkspace($storagePath);
             $sqlPath = $workspace . DIRECTORY_SEPARATOR . 'database.sql';
             $this->progress->stage('Дамп базы', count($tables));
-            $databaseReport = (new DatabaseDumper($this->platform->database(), $masker))->dump(
+            $objects = new SchemaObjects(
+                $this->platform->database(),
+                isset($databaseConfig['include_tables']) ? $databaseConfig['include_tables'] : ['*'],
+                isset($databaseConfig['exclude_tables']) ? $databaseConfig['exclude_tables'] : []
+            );
+            $databaseReport = (new DatabaseDumper($this->platform->database(), $masker, $objects))->dump(
                 $sqlPath,
                 $tables,
                 isset($config['batch_size']) ? (int)$config['batch_size'] : 500,
@@ -234,6 +243,10 @@ class BackupRunner
             );
             foreach ($databaseReport['warnings'] as $warning) {
                 $report->warning($warning);
+                $incomplete[] = $warning;
+            }
+            foreach ($databaseReport['notices'] as $notice) {
+                $report->notice($notice);
             }
             $report->set('database', $databaseReport);
 
@@ -247,31 +260,63 @@ class BackupRunner
                 'payload_checksums' => ['database.sql' => $databaseReport['checksum']],
             ], $report);
             $manifestPath = $workspace . DIRECTORY_SEPARATOR . 'mxbackup-manifest.json';
-            file_put_contents($manifestPath, json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+            $manifestJson = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+            if ($manifestJson === false) {
+                throw new RuntimeException('Манифест архива не сформирован: ' . json_last_error_msg());
+            }
+            OutputFile::put($manifestPath, $manifestJson);
             $cancellation->checkpoint(true);
 
             $format = $profile['format'];
-            $stamp = gmdate('Ymd-His', $started);
             $extension = $format === 'zip' ? 'zip' : 'tar.gz';
-            $baseName = 'mxbackup-' . $this->safeName($profileName) . '-' . $stamp;
+            $baseName = ArchiveName::base($profileName, $started);
             $temporary = $storagePath . DIRECTORY_SEPARATOR . '.' . $baseName . '.part.' . $extension;
-            $final = $storagePath . DIRECTORY_SEPARATOR . $baseName . '.' . $extension;
-            if (is_file($final)) {
-                $final = $storagePath . DIRECTORY_SEPARATOR . $baseName . '-' . bin2hex(random_bytes(3)) . '.' . $extension;
-            }
+            $archivePassword = $encrypted ? (string) $encryption['password'] : null;
+
             // Помимо файлов сайта в архив ложатся database.sql и манифест —
             // отсюда +2 к общему счётчику.
             $this->progress->stage('Упаковка архива', count($files) + 2);
-            (new ArchiveWriter())->write(
+            $packed = (new ArchiveWriter())->write(
                 $temporary,
                 $format,
                 $files,
                 $sqlPath,
                 $manifestPath,
-                $encrypted ? (string) $encryption['password'] : null,
+                $archivePassword,
                 $tick,
                 $this->progress
             );
+            foreach ($packed->getUnreadable() as $name) {
+                $message = 'Файл не прочитан и в копию не попал: ' . $name;
+                $report->warning($message);
+                $incomplete[] = $message;
+            }
+            foreach ($packed->getChanged() as $name) {
+                $report->notice('Файл менялся во время копирования: ' . $name);
+            }
+            foreach ($packed->getMissing() as $name) {
+                $report->notice('Файл удалён во время копирования: ' . $name);
+            }
+            $report->set('files_changed', $packed->getChanged());
+            $report->set('complete', !$incomplete);
+
+            // Готовой копия считается, только если читается целиком: до этого
+            // места архив остаётся под временным именем.
+            $this->progress->stage('Проверка архива', filesize($temporary) ?: null);
+            $report->set('verified', (new ArchiveVerifier())->verify(
+                $temporary,
+                $format,
+                $packed->getEntries(),
+                $databaseReport['checksum'],
+                $archivePassword,
+                $tick,
+                $this->progress
+            ));
+            $suffix = ($incomplete ? ArchiveName::PARTIAL : '') . '.' . $extension;
+            $final = $storagePath . DIRECTORY_SEPARATOR . $baseName . $suffix;
+            if (is_file($final)) {
+                $final = $storagePath . DIRECTORY_SEPARATOR . $baseName . '-' . bin2hex(random_bytes(3)) . $suffix;
+            }
             $archivePath = $this->storage->finalize($temporary, $final);
             $archiveSize = filesize($archivePath) ?: 0;
             $this->progress->stage('Контрольная сумма', $archiveSize);
@@ -279,17 +324,7 @@ class BackupRunner
             $report->set('archive_size', $archiveSize);
             $report->set('archive_checksum', $archiveChecksum);
 
-            $mailResult = (new MailDelivery($this->platform->mailer()))->deliver(
-                isset($config['mail']) ? $config['mail'] : [],
-                $archivePath,
-                $report->toArray()
-            );
-            if (!$mailResult->isSent() && !empty($config['mail']['enabled'])) {
-                $report->warning($mailResult->getMessage());
-            }
-            $report->set('mail', $mailResult->toArray());
-
-            $uploaded = $this->uploadToRemote($profile, $archivePath, $archiveChecksum, $report, $runId, $cancellation, $tick, $config);
+            $uploaded = $this->uploadToRemote($profile, $archivePath, $archiveChecksum, $report, $runId, $cancellation, $tick, $config, (bool) $incomplete);
 
             // Локальная глубина при удавшейся выгрузке считается по keep_local:
             // держать на машине семь копий по 150 МБ, когда они же лежат в
@@ -306,11 +341,27 @@ class BackupRunner
 
             $deleted = (new RetentionPolicy())->cleanup(
                 $storagePath,
+                $profileName,
                 isset($config['retention']['days']) ? (int)$config['retention']['days'] : 30,
                 $localCount,
-                $this->platform->now()
+                $this->platform->now(),
+                array_merge([$archivePath], $preserve),
+                (bool) $incomplete
             );
-            $report->set('retention_deleted', $deleted);
+            $report->set('retention_deleted', array_map('basename', $deleted));
+
+            // Письмо — последним: оно сообщает итог вместе с доставкой.
+            $report->complete($this->platform->now());
+            $mailResult = (new MailDelivery($this->platform->mailer()))->deliver(
+                isset($config['mail']) ? $config['mail'] : [],
+                $archivePath,
+                $report->toArray()
+            );
+            if (!$mailResult->isSent() && !empty($config['mail']['enabled'])) {
+                $report->warning($mailResult->getMessage());
+            }
+            $report->set('mail', $mailResult->toArray());
+
             $report->complete($this->platform->now());
 
             if (!$this->platform->runs()->finish($runId, [
@@ -399,7 +450,7 @@ class BackupRunner
      *
      * @return bool Выгрузка удалась.
      */
-    private function uploadToRemote(array $profile, $archivePath, $archiveChecksum, RunReport $report, $runId, CancellationToken $cancellation, callable $tick, array $config = [])
+    private function uploadToRemote(array $profile, $archivePath, $archiveChecksum, RunReport $report, $runId, CancellationToken $cancellation, callable $tick, array $config, $incomplete)
     {
         $s3Upload = isset($config['s3_upload']) && is_array($config['s3_upload']) ? $config['s3_upload'] : [];
         if ($s3Upload) {
@@ -434,7 +485,7 @@ class BackupRunner
         try {
             $cancellation->checkpoint(true);
             $this->progress->stage('Выгрузка в ' . $storage->describe(), filesize($archivePath) ?: null);
-            $location = $storage->upload($archivePath, $name, [
+            $delivery = (new RemoteDelivery($storage))->deliver($archivePath, [
                 'sha256' => (string) $archiveChecksum,
                 'profile' => isset($profile['name']) ? (string) $profile['name'] : '',
                 'mxbackup' => self::VERSION,
@@ -462,9 +513,12 @@ class BackupRunner
         $retention = new RemoteRetentionPolicy();
         $cleanup = $retention->cleanup(
             $storage,
+            isset($profile['name']) ? (string) $profile['name'] : '',
             isset($profile['remote']['retention']['days']) ? (int) $profile['remote']['retention']['days'] : 0,
             isset($profile['remote']['retention']['count']) ? (int) $profile['remote']['retention']['count'] : 0,
-            $this->platform->now()
+            $this->platform->now(),
+            [$name],
+            $incomplete
         );
         foreach ($cleanup['errors'] as $error) {
             $report->warning('Не удалось убрать старый архив из хранилища: ' . $error);
@@ -473,13 +527,14 @@ class BackupRunner
         $report->set('remote', [
             'status' => 'ok',
             'storage' => $storage->describe(),
-            'location' => $location,
+            'location' => $delivery['location'],
+            'confirmed_by' => $delivery['confirmed_by'],
             'seconds' => max(0, $this->platform->now() - $startedAt),
             'deleted' => $cleanup['deleted'],
         ]);
         $this->platform->log('info', 'Архив выгружен в удалённое хранилище.', [
             'run_id' => $runId,
-            'location' => $location,
+            'location' => $delivery['location'],
             'deleted' => count($cleanup['deleted']),
         ]);
 
@@ -517,6 +572,7 @@ class BackupRunner
         }
         $stages[] = 'Дамп базы';
         $stages[] = 'Упаковка архива';
+        $stages[] = 'Проверка архива';
         $stages[] = 'Контрольная сумма';
         $driver = isset($profile['remote']['driver']) ? trim((string) $profile['remote']['driver']) : '';
         if ($driver !== '' && $driver !== 'none') {
@@ -524,12 +580,6 @@ class BackupRunner
         }
 
         return $stages;
-    }
-
-    private function safeName($value)
-    {
-        $value = preg_replace('/[^a-z0-9_-]+/i', '-', (string)$value);
-        return trim($value, '-') ?: 'backup';
     }
 
     private function hashFile($path, callable $tick)
