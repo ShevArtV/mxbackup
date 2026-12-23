@@ -6,23 +6,25 @@ MxBackup.grid.Profiles = function (config) {
         fields: ['id','name','description','mode','active','format','storage_path','encryption_enabled','encryption_password_set','file_include','file_exclude','standard_masking','remote_driver','remote_keep_local','remote_retention_days','remote_retention_count','remote_s3_bucket','remote_s3_region','remote_s3_prefix','remote_s3_endpoint','remote_s3_storage_class','remote_s3_access_key','remote_s3_secret_set','createdon','editedon'],
         paging: true, pageSize: 20, remoteSort: true, autosave: false,
         columns: [
-            {header: _('mxbackup_name'), dataIndex: 'name', width: 130},
+            {header: _('mxbackup_name'), dataIndex: 'name', width: 130, renderer: MxBackup.escape},
             {header: _('mxbackup_mode'), dataIndex: 'mode', width: 85, renderer: this.renderMode},
-            {header: _('mxbackup_format'), dataIndex: 'format', width: 75},
+            {header: _('mxbackup_format'), dataIndex: 'format', width: 75, renderer: MxBackup.escape},
             {header: _('mxbackup_encryption_short'), dataIndex: 'encryption_enabled', width: 95, renderer: this.renderBool},
             {header: _('mxbackup_remote_short'), dataIndex: 'remote_driver', width: 95, renderer: this.renderRemote},
-            {header: _('mxbackup_description'), dataIndex: 'description', width: 320},
+            {header: _('mxbackup_description'), dataIndex: 'description', width: 320, renderer: MxBackup.escape},
             {header: _('mxbackup_standard_masking_short'), dataIndex: 'standard_masking', width: 120, renderer: this.renderBool},
-            {header: _('mxbackup_active'), dataIndex: 'active', width: 70, renderer: this.renderBool}
+            {header: _('mxbackup_active'), dataIndex: 'active', width: 70, renderer: this.renderBool},
+            MxBackup.actionsColumn(this, 2)
         ],
         tbar: MxBackup.config.canManage ? [{text: _('mxbackup_add_profile'), handler: this.createProfile, scope: this}] : [],
         listeners: {rowDblClick: {fn: this.updateProfile, scope: this}}
     });
     MxBackup.grid.Profiles.superclass.constructor.call(this, config);
+    this.bindActions();
 };
-Ext.extend(MxBackup.grid.Profiles, MODx.grid.Grid, {
+Ext.extend(MxBackup.grid.Profiles, MODx.grid.Grid, MxBackup.withActions({
     renderBool: function (value) { return MxBackup.bool(value) ? '<span class="mxbackup-badge success">' + _('yes') + '</span>' : '<span class="mxbackup-badge muted">' + _('no') + '</span>'; },
-    renderMode: function (value) { return _('mxbackup_mode_' + value) || value; },
+    renderMode: function (value) { return MxBackup.escape(_('mxbackup_mode_' + value) || value); },
     renderRemote: function (value) {
         if (!value) return '<span class="mxbackup-badge muted">' + _('mxbackup_remote_off') + '</span>';
         return '<span class="mxbackup-badge success">' + Ext.util.Format.htmlEncode(value) + '</span>';
@@ -32,16 +34,23 @@ Ext.extend(MxBackup.grid.Profiles, MODx.grid.Grid, {
         if (!MxBackup.config.canManage) return;
         this.profileWindow(_('mxbackup_edit_profile'), 'mgr/profile/update', grid.store.getAt(row).data);
     },
-    getMenu: function () {
-        if (!MxBackup.config.canManage) return [];
-        var record = this.menu.record || {};
+    getActions: function (data) {
+        var locked = !MxBackup.config.canManage;
         return [{
-            text: _('edit'),
-            handler: function () {
-                this.profileWindow(_('mxbackup_edit_profile'), 'mgr/profile/update', record);
-            },
-            scope: this
+            key: 'edit', text: _('edit'), icon: 'icon-edit', disabled: locked,
+            handler: function (record) { this.profileWindow(_('mxbackup_edit_profile'), 'mgr/profile/update', record); }
+        }, {
+            key: 'remove', text: _('remove'), icon: 'icon-trash-o',
+            disabled: locked || data.name === 'prod' || data.name === 'dev',
+            handler: this.removeProfile
         }];
+    },
+    removeProfile: function (record) {
+        MODx.msg.confirm({
+            title: _('remove'), text: _('mxbackup_confirm_remove_profile') + '<br><b>' + MxBackup.escape(record.name) + '</b>',
+            url: MxBackup.config.connectorUrl, params: {action: 'mgr/profile/remove', id: record.id},
+            listeners: {success: {fn: this.refresh, scope: this}}
+        });
     },
     profileWindow: function (title, action, record) {
         var grid = this;
@@ -87,5 +96,5 @@ Ext.extend(MxBackup.grid.Profiles, MODx.grid.Grid, {
         });
         win.show();
     }
-});
+}));
 Ext.reg('mxbackup-grid-profiles', MxBackup.grid.Profiles);

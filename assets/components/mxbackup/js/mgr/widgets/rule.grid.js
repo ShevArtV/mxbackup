@@ -9,11 +9,12 @@ MxBackup.grid.Masking = function (config) {
         height: 520, autoHeight: false, paging: false, remoteSort: false, autosave: false,
         columns: [
             {header: _('mxbackup_column'), dataIndex: 'column', width: 220, renderer: this.renderColumn},
-            {header: _('mxbackup_sql_type'), dataIndex: 'type', width: 180},
+            {header: _('mxbackup_sql_type'), dataIndex: 'type', width: 180, renderer: MxBackup.escape},
             {header: _('mxbackup_masking_action'), dataIndex: 'action', width: 170, renderer: this.renderAction},
             {header: _('mxbackup_rule_source'), dataIndex: 'source', width: 150, renderer: this.renderSource},
             {header: _('mxbackup_when'), dataIndex: 'when', width: 220, renderer: this.renderWhen},
-            {header: _('mxbackup_value'), dataIndex: 'value', width: 180}
+            {header: _('mxbackup_value'), dataIndex: 'value', width: 180, renderer: MxBackup.escape},
+            MxBackup.actionsColumn(this, 2)
         ],
         tbar: [
             '<b>' + _('mxbackup_profile') + ':</b>', this.profileCombo, '-',
@@ -24,6 +25,7 @@ MxBackup.grid.Masking = function (config) {
         viewConfig: {emptyText: _('mxbackup_select_table')}
     });
     MxBackup.grid.Masking.superclass.constructor.call(this, config);
+    this.bindActions();
     this.profileCombo.on('select', function (combo, record) { this.loadProfile(record.get('id')); }, this);
     this.profileCombo.store.on('load', this.selectDefaultProfile, this);
     this.tableCombo.on('select', function (combo, record) { this.loadTable(record.get('name')); }, this);
@@ -38,7 +40,7 @@ MxBackup.grid.Masking = function (config) {
     }, this);
     this.profileCombo.store.load();
 };
-Ext.extend(MxBackup.grid.Masking, MODx.grid.Grid, {
+Ext.extend(MxBackup.grid.Masking, MODx.grid.Grid, MxBackup.withActions({
     renderColumn: function (value) { return value === '*' ? '<b>' + _('mxbackup_whole_table') + '</b>' : MxBackup.escape(value); },
     renderAction: function (value) {
         if (!value) return '<span class="mxbackup-badge muted">' + _('mxbackup_action_none') + '</span>';
@@ -80,16 +82,17 @@ Ext.extend(MxBackup.grid.Masking, MODx.grid.Grid, {
         this.store.baseParams.table = table;
         this.store.load();
     },
-    getMenu: function () {
-        if (!MxBackup.config.canManage) return [];
-        var data = this.menu.record || {};
-        var index = this.store.findExact('column', data.column);
-        var record = index < 0 ? null : this.store.getAt(index);
-        if (!record) return [];
-        var menu = [];
-        if (record.get('column') !== '*') menu.push({text: record.get('source') === 'custom' ? _('mxbackup_edit_rule') : _('mxbackup_add_rule'), handler: function(){this.ruleWindow(record);}, scope:this});
-        if (record.get('source') === 'custom' && record.get('rule_id')) menu.push({text:_('remove'), handler:function(){this.removeRule(record);}, scope:this});
-        return menu;
+    getActions: function (data) {
+        var locked = !MxBackup.config.canManage, custom = data.source === 'custom';
+        var record = function (grid) { return grid.store.getAt(grid.store.findExact('column', data.column)); };
+        return [{
+            key: 'edit', text: custom ? _('mxbackup_edit_rule') : _('mxbackup_add_rule'), icon: custom ? 'icon-edit' : 'icon-plus',
+            disabled: locked || data.column === '*',
+            handler: function () { this.ruleWindow(record(this)); }
+        }, {
+            key: 'remove', text: _('remove'), icon: 'icon-trash-o', disabled: locked || !custom || !data.rule_id,
+            handler: function () { this.removeRule(record(this)); }
+        }];
     },
     editRule: function (grid, row) {
         if (!MxBackup.config.canManage) return;
@@ -219,5 +222,5 @@ Ext.extend(MxBackup.grid.Masking, MODx.grid.Grid, {
     removeRule: function (record) {
         Ext.Msg.confirm(_('remove'),_('mxbackup_confirm_remove_rule'),function(answer){if(answer!=='yes')return;MxBackup.request('mgr/rule/remove',{profile_id:this.profileCombo.getValue(),id:record.get('rule_id')},function(){this.loadTable(this.tableCombo.getValue());}.createDelegate(this));},this);
     }
-});
+}));
 Ext.reg('mxbackup-grid-masking', MxBackup.grid.Masking);

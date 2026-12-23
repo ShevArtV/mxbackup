@@ -49,3 +49,6 @@
 .mxbackup-run-details h4 { margin: 16px 0 6px; }
 .mxbackup-run-details ul { margin: 4px 0 10px 20px; }
 .mxbackup-run-details code { overflow-wrap: anywhere; }
+.mxbackup-act { background: none; border: 0; color: #246d75; cursor: pointer; font-size: 14px; padding: 2px 8px; }
+.mxbackup-act:hover { color: #14474d; }
+.mxbackup-act[disabled] { color: #c3cacc; cursor: default; }

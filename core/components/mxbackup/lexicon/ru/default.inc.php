@@ -228,3 +228,7 @@ $_lang['mxbackup_remote_keep_local_desc'] = 'Сколько последних �
 $_lang['mxbackup_remote_retention_days'] = 'Хранить в облаке дней';
 $_lang['mxbackup_remote_retention_desc'] = '0 в обоих полях — ничего не удалять: пусть глубиной управляет само хранилище (правило истечения бакета).';
 $_lang['mxbackup_remote_retention_count'] = 'Хранить в облаке архивов';
+$_lang['mxbackup_actions'] = 'Действия';
+$_lang['mxbackup_confirm_remove_profile'] = 'Удалить профиль? Созданные копии останутся.';
+$_lang['mxbackup_exclude_table'] = 'Исключить таблицу';
+$_lang['mxbackup_include_table'] = 'Включить таблицу';

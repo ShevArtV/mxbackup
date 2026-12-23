@@ -108,3 +108,7 @@ $_lang['mxbackup_remote_keep_local_desc'] = 'How many recent archives to keep on
 $_lang['mxbackup_remote_retention_days'] = 'Keep in cloud, days';
 $_lang['mxbackup_remote_retention_desc'] = '0 in both fields — delete nothing: let the storage itself manage depth (bucket lifecycle rule).';
 $_lang['mxbackup_remote_retention_count'] = 'Keep in cloud, archives';
+$_lang['mxbackup_actions'] = 'Actions';
+$_lang['mxbackup_confirm_remove_profile'] = 'Remove the profile? Existing backups will be kept.';
+$_lang['mxbackup_exclude_table'] = 'Exclude table';
+$_lang['mxbackup_include_table'] = 'Include table';

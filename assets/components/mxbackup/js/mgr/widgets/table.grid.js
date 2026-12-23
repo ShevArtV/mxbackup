@@ -18,10 +18,11 @@ MxBackup.grid.Tables = function (config) {
         height: 520, autoHeight: false, paging: true, pageSize: 25, remoteSort: false, autosave: false,
         columns: [
             {header: _('mxbackup_in_archive'), dataIndex: 'included', width: 95, renderer: this.renderIncluded},
-            {header: _('mxbackup_table'), dataIndex: 'name', width: 300},
+            {header: _('mxbackup_table'), dataIndex: 'name', width: 300, renderer: MxBackup.escape},
             {header: _('mxbackup_rows'), dataIndex: 'rows', width: 90},
             {header: _('mxbackup_size'), dataIndex: 'size', width: 100, renderer: MxBackup.formatBytes},
-            {header: _('mxbackup_engine'), dataIndex: 'engine', width: 100}
+            {header: _('mxbackup_engine'), dataIndex: 'engine', width: 100, renderer: MxBackup.escape},
+            MxBackup.actionsColumn(this, 1)
         ],
         tbar: [
             '<b>' + _('mxbackup_profile') + ':</b>', this.profileCombo, '-',
@@ -34,13 +35,22 @@ MxBackup.grid.Tables = function (config) {
         listeners: {cellclick: {fn: this.toggleTable, scope: this}}
     });
     MxBackup.grid.Tables.superclass.constructor.call(this, config);
+    this.bindActions();
     this.store.on('load', this.afterTablesLoad, this);
     this.profileCombo.on('select', function (combo, record) { this.loadProfile(record.get('id')); }, this);
     this.profileCombo.store.on('load', this.selectDefaultProfile, this);
     this.searchField.on('keyup', this.filterTables, this, {buffer: 250});
     this.profileCombo.store.load();
 };
-Ext.extend(MxBackup.grid.Tables, MODx.grid.Grid, {
+Ext.extend(MxBackup.grid.Tables, MODx.grid.Grid, MxBackup.withActions({
+    getActions: function (data) {
+        var included = MxBackup.bool(data.included);
+        return [{
+            key: 'toggle', text: included ? _('mxbackup_exclude_table') : _('mxbackup_include_table'),
+            icon: included ? 'icon-minus-circle' : 'icon-plus-circle', disabled: !MxBackup.config.canManage,
+            handler: function () { this.toggleTable(this, this.store.findExact('name', data.name), 0); }
+        }];
+    },
     renderIncluded: function (value) {
         return MxBackup.bool(value)
             ? '<span class="mxbackup-toggle on">✓ ' + _('mxbackup_included') + '</span>'
@@ -91,5 +101,5 @@ Ext.extend(MxBackup.grid.Tables, MODx.grid.Grid, {
             this.loadProfile(this.profileCombo.getValue());
         }.createDelegate(this));
     }
-});
+}));
 Ext.reg('mxbackup-grid-tables', MxBackup.grid.Tables);

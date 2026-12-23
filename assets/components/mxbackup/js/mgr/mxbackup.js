@@ -15,13 +15,53 @@ MxBackup.request = function (action, params, callback) {
                 MODx.msg.hide();
                 var message = response.message || '';
                 if (!message && response.data && response.data.length && response.data[0].msg) message = response.data[0].msg;
-                MODx.msg.alert(_('error'), message || _('mxbackup_error'));
+                MODx.msg.alert(_('error'), MxBackup.escape(message || _('mxbackup_error')));
             }, scope: this}
         }
     });
 };
 MxBackup.escape = function (value) {
     return Ext.util.Format.htmlEncode(String(value === undefined || value === null ? '' : value));
+};
+/**
+ * Действия строки: один getActions(data) питает и меню, и кнопки последней колонки.
+ * Действие: {key, text, icon, disabled, handler(data)}.
+ */
+MxBackup.actionsMixin = {
+    getMenu: function () {
+        var data = this.menu && this.menu.record, menu = [];
+        if (!data) return menu;
+        Ext.each(this.getActions(data), function (action) {
+            if (!action.disabled) menu.push({text: action.text, handler: function () { action.handler.call(this, data); }, scope: this});
+        }, this);
+        return menu;
+    },
+    bindActions: function () {
+        this.on('cellclick', function (grid, row, column, e) {
+            var button = e.getTarget('.mxbackup-act');
+            if (!button) return;
+            var data = grid.getStore().getAt(row).data, key = button.getAttribute('data-act');
+            Ext.each(grid.getActions(data), function (action) {
+                if (action.key !== key) return;
+                if (!action.disabled) action.handler.call(grid, data);
+                return false;
+            });
+        });
+    }
+};
+MxBackup.withActions = function (methods) { return Ext.applyIf(methods, MxBackup.actionsMixin); };
+MxBackup.actionsColumn = function (grid, count) {
+    return {
+        header: _('mxbackup_actions'), dataIndex: '', width: 20 + count * 34, sortable: false, fixed: true, menuDisabled: true,
+        renderer: function (value, meta, record) {
+            var html = '';
+            Ext.each(grid.getActions(record.data), function (action) {
+                html += '<button type="button" class="mxbackup-act" data-act="' + action.key + '"' + (action.disabled ? ' disabled' : '')
+                    + ' title="' + MxBackup.escape(action.text) + '"><i class="icon ' + action.icon + '"></i></button>';
+            });
+            return html;
+        }
+    };
 };
 MxBackup.formatBytes = function (value) {
     value = parseInt(value || 0, 10);

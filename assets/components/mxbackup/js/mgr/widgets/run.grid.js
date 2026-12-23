@@ -17,12 +17,13 @@ MxBackup.grid.Runs = function (config) {
         columns: [
             {header: _('id'), dataIndex: 'id', width: 55},
             {header: _('mxbackup_run_type'), dataIndex: 'run_type', width: 120, renderer: this.renderType},
-            {header: _('mxbackup_profile'), dataIndex: 'profile', width: 100},
+            {header: _('mxbackup_profile'), dataIndex: 'profile', width: 100, renderer: MxBackup.escape},
             {header: _('mxbackup_status'), dataIndex: 'status', width: 120, renderer: this.renderStatus},
             {header: _('mxbackup_archive'), dataIndex: 'archive_name', width: 270, renderer: this.renderArchive},
             {header: _('mxbackup_size'), dataIndex: 'archive_size', width: 95, renderer: this.renderSize},
             {header: _('mxbackup_started'), dataIndex: 'startedon', width: 145, renderer: this.renderDate},
-            {header: _('mxbackup_duration'), dataIndex: 'duration', width: 90, renderer: this.renderDuration}
+            {header: _('mxbackup_duration'), dataIndex: 'duration', width: 90, renderer: this.renderDuration},
+            MxBackup.actionsColumn(this, 3)
         ],
         tbar: [{
             text: _('mxbackup_refresh'),
@@ -32,9 +33,10 @@ MxBackup.grid.Runs = function (config) {
         listeners: {rowDblClick: {fn: this.viewDetails, scope: this}}
     });
     MxBackup.grid.Runs.superclass.constructor.call(this, config);
+    this.bindActions();
 };
 
-Ext.extend(MxBackup.grid.Runs, MODx.grid.Grid, {
+Ext.extend(MxBackup.grid.Runs, MODx.grid.Grid, MxBackup.withActions({
     renderType: function (value) {
         if (value === 'restore') return _('mxbackup_run_type_restore');
         return value === 'dry_run' ? _('mxbackup_run_type_dry') : _('mxbackup_run_type_backup');
@@ -62,32 +64,21 @@ Ext.extend(MxBackup.grid.Runs, MODx.grid.Grid, {
     renderDuration: function (value) {
         return value === null || value === undefined ? '—' : MxBackup.escape(value) + ' ' + _('mxbackup_seconds_short');
     },
-    getMenu: function () {
-        var record = this.menu.record || {};
-        var row = this.store.findExact('id', record.id);
-        if (row < 0) return [];
-        var menu = [{
-            text: _('mxbackup_run_details'),
-            handler: function () { this.viewDetails(this, row); },
-            scope: this
+    getActions: function (data) {
+        var row = function (grid) { return grid.store.findExact('id', data.id); };
+        return [{
+            key: 'details', text: _('mxbackup_run_details'), icon: 'icon-info-circle',
+            handler: function () { this.viewDetails(this, row(this)); }
+        }, {
+            key: 'restore', text: _('mxbackup_restore'), icon: 'icon-undo',
+            disabled: !MxBackup.config.canRestore || data.run_type !== 'backup' || !data.archive_path
+                || (data.status !== 'success' && data.status !== 'warning'),
+            handler: function () { this.restoreArchive(this.store.getAt(row(this))); }
+        }, {
+            key: 'stop', text: _('mxbackup_stop_backup'), icon: 'icon-stop',
+            disabled: !MxBackup.config.canRun || data.status !== 'running',
+            handler: function () { MxBackup.cancelRun(data.id); }
         }];
-        var item = this.store.getAt(row);
-        if (MxBackup.config.canRun && item && item.get('status') === 'running') {
-            menu.push({
-                text: _('mxbackup_stop_backup'),
-                handler: function () { MxBackup.cancelRun(item.get('id')); },
-                scope: this
-            });
-        }
-        if (MxBackup.config.canRestore && item && item.get('run_type') === 'backup'
-            && item.get('archive_path') && (item.get('status') === 'success' || item.get('status') === 'warning')) {
-            menu.push({
-                text: _('mxbackup_restore'),
-                handler: function () { this.restoreArchive(item); },
-                scope: this
-            });
-        }
-        return menu;
     },
     restoreArchive: function (record) {
         var password = new Ext.form.TextField({fieldLabel: _('mxbackup_restore_password'), inputType: 'password', anchor: '100%'});
@@ -173,6 +164,6 @@ Ext.extend(MxBackup.grid.Runs, MODx.grid.Grid, {
         });
         win.show();
     }
-});
+}));
 
 Ext.reg('mxbackup-grid-runs', MxBackup.grid.Runs);
